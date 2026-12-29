@@ -5,7 +5,10 @@ __pycache__/
 .venv/
 .build/
 .swiftpm/
+target
 target/
+Cargo.lock
+uv.lock
 build/
 dist/
 *.egg-info/

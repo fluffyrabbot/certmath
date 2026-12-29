@@ -22,7 +22,7 @@ let package = Package(
         .testTarget(
             name: "CertMathTests",
             dependencies: ["CertMath"],
-            path: "Tests/CertMathTests"
+            path: "tests/CertMathTests"
         ),
     ]
 )
