@@ -1,0 +1,26 @@
+[package]
+name = "certmath"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Forty bit-identical, integer-only binary32 math functions (no_std, forbid(unsafe_code))"
+readme = "README.md"
+keywords = ["math", "ieee754", "no_std", "deterministic", "webgpu"]
+categories = ["mathematics", "no-std", "graphics"]
+include = [
+    "Cargo.toml",
+    "LICENSE-MIT",
+    "LICENSE-APACHE",
+    "README.md",
+    "SPECIFICATION.md",
+    "generated/certmath.rs",
+    "tests/rust_integration.rs",
+]
+
+[lib]
+name = "certmath"
+path = "generated/certmath.rs"
+
+[[test]]
+name = "rust_integration"
+path = "tests/rust_integration.rs"

@@ -1,0 +1,23 @@
+{
+  "name": "certmath",
+  "version": "0.1.0",
+  "description": "Forty bit-identical, integer-only binary32 math functions for WGSL / WebGPU plus a WebGPU accuracy diagnostic",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "exports": {
+    "./certify": "./web/certify.js",
+    "./wgsl": "./generated/certmath.wgsl",
+    "./certs.json": "./certs.json"
+  },
+  "files": [
+    "LICENSE-MIT",
+    "LICENSE-APACHE",
+    "README.md",
+    "SPECIFICATION.md",
+    "certs.json",
+    "generated/certmath.wgsl",
+    "generated/certify.html",
+    "web/certify.js",
+    "web/certify_deno.js"
+  ]
+}

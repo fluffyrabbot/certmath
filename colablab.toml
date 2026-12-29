@@ -1,0 +1,44 @@
+[job]
+name = "certmath-nvidia"
+repo = "certmath"
+description = "Run certmath on every binary32 input on an NVIDIA GPU through CUDA and WebGPU, and compare all 16 chunks per function against certs.json"
+warm_group = "gpu-check"
+tags = ["certmath", "conformance", "cuda", "webgpu"]
+
+[runtime]
+accelerator = "T4"
+fallbacks = []
+high_mem = false
+packages = []
+
+[budget]
+max_cu = 0.5
+max_wall_minutes = 15
+heartbeat_seconds = 15
+exec_timeout_seconds = 0.0
+vram_headroom_pct = 15.0
+
+[payload]
+entrypoint = "integrations/colablab/nvidia.py"
+smoke_cmd = ["{python}", "-u", "integrations/colablab/nvidia.py", "--smoke"]
+include = [
+    "integrations/colablab/nvidia.py",
+    "certs.json",
+    "certmath",
+    "generated/certmath.h",
+    "generated/certmath.wgsl",
+    "web/certify.js",
+    "web/certify_deno.js",
+]
+
+[hygiene]
+commercial_only = true
+require_explicit_loader = true
+scan_outbound = true
+scan_inbound = true
+
+[verify]
+required_outputs = ["nvidia.json"]
+max_total_bytes = 1048576
+verify_cmd = ["{python}", "integrations/colablab/nvidia.py", "--verify", "{out_dir}"]
+promote_to = ".refinery_out"

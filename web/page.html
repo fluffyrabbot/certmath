@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Certify this GPU — certmath WebGPU Diagnostic</title>
+<style>
+  :root { color-scheme: light dark; --line: light-dark(#ddd, #3a3a3a); --quiet: light-dark(#5c5c5c, #a5a5a5);
+          --good: light-dark(#17692f, #6fd08c); --bad: light-dark(#b3261e, #ff8a80);
+          --warn: light-dark(#8a5300, #f5b963); }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 60rem; margin: 2.5rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.6rem; margin-bottom: .3rem; }
+  p { margin: .6rem 0; }
+  .quiet { color: var(--quiet); font-size: .9rem; }
+  .controls { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin: 1rem 0; }
+  .meta { display: flex; flex-wrap: wrap; gap: .6rem; margin: .6rem 0 1rem; }
+  .meta label { font-size: .85rem; color: var(--quiet); display: flex; align-items: center; gap: .35rem; }
+  .meta input { font: inherit; padding: .25rem .45rem; border: 1px solid var(--line); border-radius: 4px; background: transparent; }
+  button, select { font: inherit; padding: .45rem .95rem; cursor: pointer; }
+  progress { width: 100%; height: .6rem; margin: .4rem 0; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: .5rem .8rem .5rem 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; font-size: .9rem; }
+  code { font: .85em ui-monospace, monospace; }
+  .good { color: var(--good); } .bad { color: var(--bad); } .warn { color: var(--warn); }
+  .sub { display: block; font-size: .8rem; color: var(--quiet); margin-top: .15rem; }
+</style>
+<h1>Certify this GPU</h1>
+<p>Runs <span id="count"></span> integer-only binary32 math functions on your GPU through WebGPU and checks their
+  per-chunk 64-bit fingerprints against reference certificates, while measuring your GPU's native WGSL built-ins
+  against the <a href="https://www.w3.org/TR/WGSL/#floating-point-accuracy" rel="noopener">WGSL accuracy contract</a>
+  separately from full-range ULP distance and NaN/Inf anomalies.</p>
+<div class="controls">
+  <select id="mode" aria-label="Coverage mode">
+    <option value="quick">Quick check (2/16 ranges, 536M inputs/fn)</option>
+    <option value="exhaustive" selected>Exhaustive check (all 16/16 ranges, 4.29B inputs/fn)</option>
+  </select>
+  <button id="go">Run check</button>
+  <button id="stop" hidden>Stop</button>
+  <button id="copy" hidden>Copy JSON</button>
+  <button id="download" hidden>Download JSON</button>
+</div>
+<div class="meta">
+  <label>GPU model (optional; browsers often mask exact model):
+    <input id="gpu-label" type="text" placeholder="e.g. Radeon 780M / M4 Pro / Adreno 750" size="30">
+  </label>
+  <label>Driver / OS (optional):
+    <input id="driver-label" type="text" placeholder="e.g. Mesa 26.3 / macOS 26.7" size="24">
+  </label>
+</div>
+<progress id="progress" value="0" max="1" hidden></progress>
+<p id="status" role="status" class="quiet"></p>
+<div class="scroll"><table>
+  <thead><tr>
+    <th>Function</th>
+    <th>Reference fingerprint</th>
+    <th>Built-in (WGSL spec domain)</th>
+    <th>Built-in (full normal range)</th>
+  </tr></thead>
+  <tbody id="rows"></tbody>
+</table></div>
+<p class="quiet">A matching reference fingerprint means all checked 1/16th chunks matched the certified reference
+  (any single wrong output changes the fingerprint; two crafted errors could theoretically cancel in a commutative sum,
+  so this is a fast regression check rather than cryptographic attestation). Built-in measurements are suppressed
+  whenever the reference check fails on that function. Lowest-binade subnormal flushes (<code>|y| &lt; 2^-125</code>)
+  are reported separately from finite ULP distance and unexpected <code>NaN</code>/<code>Inf</code> results.</p>
+<script id="data" type="application/json">/* data */</script>
+<script type="module">
+/* certify.js */
+
+const payload = JSON.parse(document.getElementById("data").textContent);
+const { library, functions, meta = {} } = payload;
+const QUICK_CHUNKS = [3, 4]; // [2^-31, 2^32): covers unit interval, trig [-pi, pi] mirror, and high-x tails (e.g. tanh(45))
+const $ = (id) => document.getElementById(id);
+
+const fnNames = Object.keys(functions);
+$("count").textContent = fnNames.length;
+const cells = {};
+
+function renderEmptyRows() {
+  const tbody = $("rows");
+  tbody.textContent = "";
+  for (const [name, { about }] of Object.entries(functions)) {
+    const row = tbody.insertRow();
+    const cName = row.insertCell();
+    cName.innerHTML = `<code>${name}</code><span class="sub"></span>`;
+    cName.querySelector(".sub").textContent = about;
+    const cRef = row.insertCell();
+    const cSpec = row.insertCell();
+    const cFull = row.insertCell();
+    const spec = WGSL_BUILTINS[name];
+    if (!spec) {
+      cSpec.textContent = "no WGSL built-in";
+      cSpec.className = "quiet";
+      cFull.textContent = "—";
+      cFull.className = "quiet";
+    } else {
+      cSpec.innerHTML = `<span class="sub"></span>`;
+      cSpec.querySelector(".sub").textContent = `${spec.domainLabel} · ${spec.boundLabel}`;
+    }
+    cells[name] = [cRef, cSpec, cFull];
+  }
+}
+renderEmptyRows();
+
+function fmtPct(n, d) {
+  if (!d || !n) return "0%";
+  const pct = (100 * n) / d;
+  return pct < 0.01 ? "<0.01%" : `${pct.toFixed(pct < 1 ? 2 : 1)}%`;
+}
+
+function fmtWitness(w) {
+  if (!w) return "";
+  return `e.g. x=${w.xFloat} (0x${w.xHex}): got ${w.builtinFloat} (0x${w.builtinHex}), expected ${w.expectedFloat} (0x${w.expectedHex})`;
+}
+
+function renderSpecColumn(cell, name, got) {
+  const cfg = WGSL_BUILTINS[name];
+  const s = got.spec;
+  const parts = [];
+  let cls = "good";
+  if (s.nonfinite > 0) {
+    cls = "bad";
+    parts.push(`${s.nonfinite.toLocaleString("en")} unexpected NaN/Inf`);
+  }
+  if (s.wrongSign > 0) {
+    cls = "bad";
+    parts.push(`${s.wrongSign.toLocaleString("en")} wrong-sign`);
+  }
+  if (s.violations > s.nonfinite + s.wrongSign) {
+    cls = "bad";
+    parts.push(`${(s.violations - s.nonfinite - s.wrongSign).toLocaleString("en")} over bound`);
+  }
+  if (!parts.length) {
+    parts.push(s.differ === 0 ? "0 ULP (exact)" : `<= ${s.worst.toLocaleString("en")} ULP (${fmtPct(s.differ, s.compared)} differ)`);
+  } else if (s.worst > 0) {
+    parts.push(`finite max ${s.worst.toLocaleString("en")} ULP`);
+  }
+  cell.className = cls;
+  cell.textContent = parts.join("; ");
+  const note = document.createElement("span");
+  note.className = "sub";
+  const w = got.witnesses?.nonfinite || got.witnesses?.specViolation;
+  note.textContent = w ? fmtWitness(w) : `${cfg.domainLabel} · ${cfg.boundLabel}`;
+  cell.appendChild(note);
+}
+
+function renderFullColumn(cell, got) {
+  const parts = [];
+  if (!got.differ) {
+    cell.className = "good";
+    cell.textContent = "identical";
+    return;
+  }
+  parts.push(`${fmtPct(got.differ, got.compared)} differ`);
+  if (got.worst > 0) parts.push(`finite max ${got.worst.toLocaleString("en")} ULP`);
+  if (got.nonfinite > 0) parts.push(`${got.nonfinite.toLocaleString("en")} NaN/Inf`);
+  if (got.flushed > 0) parts.push(`${got.flushed.toLocaleString("en")} lowest-binade FTZ`);
+  if (got.wrongSign > 0) parts.push(`${got.wrongSign.toLocaleString("en")} wrong-sign`);
+  cell.className = got.nonfinite > 0 || got.wrongSign > 0 ? "warn" : "";
+  cell.textContent = parts.join("; ");
+}
+
+let activeController = null;
+
+function setReport(report) {
+  window.report = report;
+  $("copy").hidden = false;
+  $("copy").textContent = "Copy JSON";
+  $("download").hidden = false;
+}
+
+async function check() {
+  if (!fnNames.length) {
+    $("status").textContent = "No proven functions embedded in this build. Run `python -m certmath prove`.";
+    return;
+  }
+  const mode = $("mode").value;
+  const activeChunks = mode === "quick" ? QUICK_CHUNKS : Array.from({ length: 16 }, (_, i) => i);
+  const controller = new AbortController();
+  activeController = controller;
+
+  $("go").disabled = true;
+  $("mode").disabled = true;
+  $("stop").hidden = false;
+  $("copy").hidden = true;
+  $("download").hidden = true;
+  $("progress").hidden = false;
+  $("progress").value = 0;
+  $("progress").max = fnNames.length;
+  window.report = null;
+  renderEmptyRows();
+
+  const report = {
+    schema: "certmath.certify.report.v1",
+    timestamp: new Date().toISOString(),
+    mode,
+    chunksChecked: activeChunks,
+    expectedFunctions: fnNames.length,
+    librarySha256: meta.librarySha256 ?? null,
+    proverSha256: meta.proverSha256 ?? null,
+    userAgent: navigator.userAgent,
+    userLabels: {
+      gpu: $("gpu-label").value.trim() || null,
+      driver: $("driver-label").value.trim() || null,
+    },
+    adapter: null,
+    status: "running",
+    fatalError: null,
+    functions: {},
+  };
+
+  let device = null;
+  try {
+    const adapter = await navigator.gpu?.requestAdapter();
+    if (!adapter) throw new Error("This browser has no WebGPU, or has it turned off.");
+    const info = adapter.info ?? {};
+    report.adapter = {
+      vendor: info.vendor || null,
+      architecture: info.architecture || null,
+      device: info.device || null,
+      description: info.description || null,
+      isFallbackAdapter: Boolean(adapter.isFallbackAdapter),
+    };
+    device = await adapter.requestDevice();
+    let deviceLostReason = null;
+    const lost = device.lost.then((why) => {
+      deviceLostReason = why.message || why.reason || "device lost";
+      throw new Error(`GPU device lost: ${deviceLostReason}`);
+    });
+    lost.catch(() => {});
+
+    let refMismatches = 0;
+    let fnErrors = 0;
+    let specBugs = 0;
+
+    for (let i = 0; i < fnNames.length; i++) {
+      if (controller.signal.aborted) {
+        report.status = "cancelled";
+        break;
+      }
+      const name = fnNames[i];
+      const want = functions[name];
+      const [cRef, cSpec, cFull] = cells[name];
+      const builtinSpec = WGSL_BUILTINS[name] ?? null;
+
+      try {
+        const onProgress = (p) => {
+          $("progress").value = i + p;
+          $("status").textContent = `Checking ${name} (${i + 1}/${fnNames.length}), ${Math.round(p * 100)}%`;
+        };
+        onProgress(0);
+        const got = await Promise.race([
+          lost,
+          certify(device, library, name, {
+            builtin: builtinSpec,
+            chunks: activeChunks,
+            signal: controller.signal,
+            onProgress,
+          }),
+        ]);
+        const badChunks = [];
+        for (let k = 0; k < activeChunks.length; k++) {
+          const chunkIdx = activeChunks[k];
+          if (got.chunks[k] !== want.chunks[chunkIdx]) badChunks.push(chunkIdx);
+        }
+        const digestOk = activeChunks.length < 16 || got.digest === want.digest;
+        const matched = badChunks.length === 0 && digestOk;
+
+        if (matched) {
+          cRef.className = "good";
+          cRef.textContent = `${activeChunks.length}/${activeChunks.length} chunks matched (${got.seconds.toFixed(1)} s)`;
+          if (builtinSpec) {
+            renderSpecColumn(cSpec, name, got);
+            renderFullColumn(cFull, got);
+            if (got.spec.violations > 0) specBugs++;
+          }
+        } else {
+          refMismatches++;
+          cRef.className = "bad";
+          cRef.textContent = `MISMATCH in ${badChunks.length}/${activeChunks.length} chunks (${badChunks.join(", ")})`;
+          if (builtinSpec) {
+            cSpec.className = "bad";
+            cSpec.textContent = "suppressed (reference check failed)";
+            cFull.className = "quiet";
+            cFull.textContent = "—";
+          }
+        }
+        report.functions[name] = {
+          status: matched ? "matched" : "mismatch",
+          referenceMatched: matched,
+          mismatchedChunks: badChunks,
+          ...got,
+        };
+      } catch (err) {
+        if (err?.name === "AbortError" || controller.signal.aborted) {
+          cRef.className = "quiet";
+          cRef.textContent = "cancelled";
+          report.status = "cancelled";
+          break;
+        }
+        fnErrors++;
+        cRef.className = "bad";
+        cRef.textContent = `error: ${err?.message || String(err)}`;
+        if (builtinSpec) {
+          cSpec.className = "quiet";
+          cSpec.textContent = "not evaluated";
+          cFull.className = "quiet";
+          cFull.textContent = "—";
+        }
+        report.functions[name] = { status: "error", error: err?.message || String(err) };
+        if (deviceLostReason) {
+          report.status = "device_lost";
+          report.fatalError = `GPU device lost during ${name}: ${deviceLostReason}`;
+          break;
+        }
+      }
+      $("progress").value = i + 1;
+    }
+
+    if (report.status === "running") {
+      report.status = (refMismatches || fnErrors) ? "completed_with_failures" : "completed";
+    }
+    const label = [report.adapter.vendor, report.adapter.architecture, report.adapter.description]
+      .filter(Boolean).join(" ");
+    const checkedCount = Object.keys(report.functions).length;
+    if (report.status === "cancelled") {
+      $("status").textContent = `Stopped after ${checkedCount}/${fnNames.length} functions (partial report ready).`;
+    } else if (report.fatalError) {
+      $("status").textContent = `${report.fatalError} (${checkedCount}/${fnNames.length} recorded).`;
+    } else if (refMismatches || fnErrors) {
+      $("status").textContent = `${refMismatches} fingerprint mismatches and ${fnErrors} errors across ${checkedCount}/${fnNames.length} functions${label ? ` on ${label}` : ""}.`;
+    } else {
+      const modeText = mode === "quick" ? `All ${activeChunks.length}/16 sampled reference fingerprints matched` : "All 16/16 reference fingerprints matched for all 40 functions";
+      $("status").textContent = `${modeText}${label ? ` on ${label}` : ""}${specBugs ? ` (${specBugs} built-in spec/NaN anomalies detected)` : ""}.`;
+    }
+    setReport(report);
+  } catch (error) {
+    report.status = "error";
+    report.fatalError = error?.message || String(error);
+    $("status").textContent = report.fatalError;
+    setReport(report);
+  } finally {
+    activeController = null;
+    try { device?.destroy(); } catch {}
+    $("go").disabled = false;
+    $("mode").disabled = false;
+    $("stop").hidden = true;
+  }
+}
+
+$("go").onclick = check;
+$("stop").onclick = () => { activeController?.abort(); };
+$("copy").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(JSON.stringify(window.report, null, 1));
+    $("copy").textContent = "Copied";
+  } catch (err) {
+    $("copy").textContent = "Copy failed (use Download)";
+    $("status").textContent = `Clipboard unavailable: ${err?.message || String(err)}`;
+  }
+};
+$("download").onclick = () => {
+  const blob = new Blob([JSON.stringify(window.report, null, 1) + "\n"], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `certmath-gpu-report-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+</script>
+</html>
