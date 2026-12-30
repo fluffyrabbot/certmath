@@ -1,22 +1,35 @@
 """Prove a function correctly rounded on all 2^32 inputs.
 
-`prove.c` screens every input using strict outward-rounded double intervals (and monotonic
-forward-interval containment for inverse functions). Every borderline input ("near") is
-settled here with exact rational arithmetic (algebraic functions), adaptive directed
-interval arithmetic (`mpmath.iv` at 200->400->800 bits), or multi-precision forward/direct
-verification (`mpmath.mp` at 400->800 bits for special functions lacking `mpmath.iv`).
+`prove.c` screens every input in double precision: an outward-rounded interval around the reference,
+or for the inverse functions `erfinv`, `ndtri` and `lambert_w0` a containment test at the two edges of
+the answer's rounding cell. Each input it cannot decide ("near") is settled here by `exact`:
+
+1. Exactly, in rationals (`Fraction`): `sqrt`, `rsqrt`, `cbrt`, the straight sRGB segments, and every
+   point where the true value is rational (integer powers, exact logarithms, half turns, zeros, ones).
+2. Otherwise in multi-precision floating point (`mpmath.mp`) at 200, 400 and 800 bits. An answer counts
+   only when two successive precisions agree on it, their values differ by far less than the distance to
+   the nearest rounding boundary, and that distance is at least 2^-100 ULP (2^-200, 2^-400 at the higher
+   precisions). An apparent tie moves up a level, and raises ArithmeticError if 800 bits do not settle it.
+3. For `asin`, `acos`, `atan`, `erfinv`, `ndtri` and `lambert_w0` the answer must also pass a forward check:
+   F(lower edge of its cell) < x < F(upper edge), with a margin, where F is the function being inverted.
+
+Step 2 trusts `mpmath.mp` to be accurate to well within its working precision. It is not interval
+arithmetic: `mpmath.iv` is experimental, returns reversed or collapsed intervals on some of these
+inputs, and is not used.
 """
 
 from __future__ import annotations
 
 from concurrent.futures import ProcessPoolExecutor
 from fractions import Fraction
-import struct
 import subprocess
 import tempfile
 from pathlib import Path
 
-HERE = Path(__file__).parent
+NAN, INF, SIGN, ONE = 0x7FC00000, 0x7F800000, 0x80000000, 0x3F800000
+INVERSES = ("asin", "acos", "atan", "erfinv", "ndtri", "lambert_w0")
+TIERS = ((200, 100), (400, 200), (800, 400))     # (working precision, a tie is closer than 2^-this ULP)
+HERE = Path(__file__).resolve().parent
 GENERATED = HERE.parent / "generated"
 
 
@@ -74,25 +87,29 @@ def _cell_midpoints(bits_val: int) -> tuple[Fraction, Fraction]:
     return (prev_f + f) / 2, (f + next_f) / 2
 
 
-def _round_mpf_f32(v, x: int, name: str, tie_tol_bits: int | None) -> int:
-    """Round a high-precision mpf to binary32; if tie_tol_bits is set, reject unresolved near-ties."""
+def _round_mpf_f32(v) -> tuple[int, object]:
+    """(bits, distance): the nearest binary32 to a nonzero mpf, and how far v is from a tie, in ULPs."""
     from mpmath import mp, mpf
     if v == 0:
-        return x & 0x80000000 if (x << 1) & 0xFFFFFFFF == 0 or name == "sinpi" else 0
+        raise ArithmeticError("a zero has no sign or scale here; exact zeros are settled in rationals")
     sign, av = (0x80000000 if v < 0 else 0), abs(v)
-    e = max(int(mp.floor(mp.log(av, 2))), -126)
-    q = av * mpf(2) ** (23 - e)
+    e = max(mp.frexp(av)[1] - 1, -126)                       # floor(log2(av))
+    q = mp.ldexp(av, 23 - e)
     n = int(mp.floor(q))
     rest = q - n
-    if tie_tol_bits is not None and abs(rest - 0.5) < mpf(2) ** (-tie_tol_bits):
-        raise ArithmeticError(f"{name}({x:#x}): unresolved near-tie at {mp.prec}-bit prec")
     n += rest > 0.5 or (rest == 0.5 and (n & 1))
-    return sign | min(((e + 126) << 23) + n, 0x7F800000)
+    return sign | min(((e + 126) << 23) + n, INF), abs(rest - mpf(0.5))
 
 
-def _exact_algebraic(name: str, x: int) -> int | None:
-    """100% exact rational rounding for algebraic functions & sRGB linear segments."""
-    f = _f32_to_fraction(x)
+def _guess(f: Fraction, root) -> int:
+    """Candidate bits for an algebraic function; the caller proves or rejects them in rationals."""
+    from mpmath import mp
+    with mp.workprec(200):
+        return _round_mpf_f32(root(mp, mp.mpf(f.numerator) / f.denominator))[0]
+
+
+def _exact_algebraic(name: str, x: int, f: Fraction) -> int | None:
+    """Exact rational rounding for algebraic functions & sRGB linear segments."""
     if name == "srgb_encode" and abs(f) <= Fraction(31308, 10_000_000):
         return _round_fraction_f32(f * Fraction(323, 25), sign_if_zero=x & 0x80000000)
     if name == "srgb_decode" and abs(f) <= Fraction(4045, 100_000):
@@ -100,10 +117,7 @@ def _exact_algebraic(name: str, x: int) -> int | None:
     if name == "sqrt" and f >= 0:
         if f == 0:
             return x & 0x80000000
-        # Certify candidate y via exact rational squares m_lo^2 vs f vs m_hi^2.
-        from mpmath import mp
-        mp.prec = 200
-        y = _round_mpf_f32(mp.sqrt(mp.mpf(f.numerator) / f.denominator), x, name, None)
+        y = _guess(f, lambda mp, v: mp.sqrt(v))
         m_lo, m_hi = _cell_midpoints(y)
         if m_lo * m_lo < f < m_hi * m_hi:
             return y
@@ -113,9 +127,7 @@ def _exact_algebraic(name: str, x: int) -> int | None:
             return y if (y & 1) == 0 else y + 1
         raise ArithmeticError(f"sqrt({x:#x}): rational cell check failed")
     if name == "rsqrt" and f > 0:
-        from mpmath import mp
-        mp.prec = 200
-        y = _round_mpf_f32(1 / mp.sqrt(mp.mpf(f.numerator) / f.denominator), x, name, None)
+        y = _guess(f, lambda mp, v: 1 / mp.sqrt(v))
         m_lo, m_hi = _cell_midpoints(y)
         # 1/sqrt(f) in (m_lo, m_hi) <=> m_lo^2 * f < 1 < m_hi^2 * f
         lo_p, hi_p = m_lo * m_lo * f, m_hi * m_hi * f
@@ -129,10 +141,8 @@ def _exact_algebraic(name: str, x: int) -> int | None:
     if name == "cbrt":
         if f == 0:
             return x & 0x80000000
-        from mpmath import mp
-        mp.prec = 200
         af = abs(f)
-        y_pos = _round_mpf_f32(mp.cbrt(mp.mpf(af.numerator) / af.denominator), x & 0x7FFFFFFF, name, None)
+        y_pos = _guess(af, lambda mp, v: mp.cbrt(v))
         m_lo, m_hi = _cell_midpoints(y_pos)
         lo_c, hi_c = m_lo ** 3, m_hi ** 3
         sign = x & 0x80000000
@@ -146,143 +156,98 @@ def _exact_algebraic(name: str, x: int) -> int | None:
     return None
 
 
-def _iv_eval(name: str, f: Fraction):
-    """Evaluate directed interval enclosure in mpmath.iv at current iv.prec, or return None."""
-    from mpmath import iv
-    xv = iv.mpf(f.numerator) / iv.mpf(f.denominator)
-    if name == "exp":
-        return iv.exp(xv)
-    if name == "exp2":
-        return iv.mpf(2) ** xv
-    if name == "exp10":
-        return iv.mpf(10) ** xv
-    if name == "expm1":
-        return iv.expm1(xv)
-    if name == "log":
-        return iv.log(xv)
-    if name == "log2":
-        return iv.log(xv) / iv.log(2)
-    if name == "log10":
-        return iv.log10(xv)
-    if name == "log1p":
-        return iv.log1p(xv)
-    if name == "sin":
-        return iv.sin(xv)
-    if name == "cos":
-        return iv.cos(xv)
-    if name == "tan":
-        return iv.tan(xv)
-    if name in ("sinpi", "cospi"):
-        # Exact rational reduction mod 2 to [-1, 1]
-        rem = f - 2 * round(f / 2)
-        if rem == -1:
-            rem = Fraction(1)
-        r = abs(rem)
-        q = 1 - r if r > Fraction(1, 2) else r
-        qv = iv.mpf(q.numerator) / iv.mpf(q.denominator)
-        if name == "sinpi":
-            if q == 0:
-                return iv.mpf(0)
-            s = -1 if rem < 0 else 1
-            return s * (iv.sin(iv.pi * qv) if q <= Fraction(1, 4) else iv.cos(iv.pi * (iv.mpf(1) / 2 - qv)))
-        c = iv.cos(iv.pi * qv) if q <= Fraction(1, 4) else iv.sin(iv.pi * (iv.mpf(1) / 2 - qv))
-        return -c if r > Fraction(1, 2) else c
-    if name == "sinh":
-        return (iv.exp(xv) - iv.exp(-xv)) / 2 if abs(f) >= Fraction(1, 4) else iv.expm1(2 * xv) / (2 * iv.exp(xv))
-    if name == "cosh":
-        return (iv.exp(xv) + iv.exp(-xv)) / 2
-    if name == "tanh":
-        return iv.expm1(2 * xv) / (iv.exp(2 * xv) + 1) if f >= 0 else -iv.expm1(-2 * xv) / (iv.exp(-2 * xv) + 1)
-    if name == "asinh":
-        ax = abs(xv)
-        val = iv.log1p(ax + (ax * ax) / (1 + iv.sqrt(1 + ax * ax)))
-        return -val if f < 0 else val
-    if name == "acosh":
-        return iv.log(xv + iv.sqrt((xv - 1) * (xv + 1)))
-    if name == "atanh":
-        ax = abs(xv)
-        val = iv.log1p(2 * ax / (1 - ax)) / 2
-        return -val if f < 0 else val
-    if name == "srgb_encode":
-        ax = abs(xv)
-        val = (1055 * (ax ** (iv.mpf(5) / 12)) - 55) / 1000
-        return -val if f < 0 else val
-    if name == "srgb_decode":
-        ax = abs(xv)
-        val = ((1000 * ax + 55) / 1055) ** (iv.mpf(12) / 5)
-        return -val if f < 0 else val
-    if name == "sigmoid":
-        return 1 / (1 + iv.exp(-xv))
-    if name == "silu":
-        return xv / (1 + iv.exp(-xv))
-    if name == "softplus":
-        return xv + iv.log1p(iv.exp(-xv)) if f > 0 else iv.log1p(iv.exp(xv))
+def _exact_point(name: str, x: int, f: Fraction) -> int | None:
+    """Bits where the true value is rational or infinite, which no finite precision could tell from a tie."""
+    zero, integer = f == 0, f.denominator == 1
+    if name in ("exp", "exp2", "exp10", "cosh", "bessel_i0", "bessel_j0", "erfc") and zero:
+        return ONE
+    if name in ("expm1", "log1p", "sin", "tan", "asin", "atan", "sinh", "tanh", "asinh", "atanh", "erf",
+                "erfinv", "silu", "gelu", "lambert_w0") and zero:
+        return x
+    if name == "exp2" and integer:
+        n = f.numerator
+        if n >= 128:
+            return INF
+        if n <= -150:                            # 2^-150 is half the smallest float: a tie, to even
+            return 0
+        return _round_fraction_f32(Fraction(1 << n) if n >= 0 else Fraction(1, 1 << -n))
+    if name == "exp10" and integer:
+        n = f.numerator
+        return INF if n > 38 else 0 if n < -45 else _round_fraction_f32(Fraction(10) ** n)
+    if name in ("log", "log2", "log10"):
+        if zero:
+            return SIGN | INF
+        if f == 1:
+            return 0
+    if name == "log2" and f.numerator & (f.numerator - 1) == 0 and f.denominator & (f.denominator - 1) == 0:
+        return _round_fraction_f32(Fraction(f.numerator.bit_length() - f.denominator.bit_length()))
+    if name == "log10" and integer and f == 10 ** (len(str(f.numerator)) - 1):
+        return _round_fraction_f32(Fraction(len(str(f.numerator)) - 1))
+    if name == "log1p" and f == -1:
+        return SIGN | INF
+    if name == "sinpi" and integer:
+        return x & SIGN
+    if name == "sinpi" and f.denominator == 2:
+        return ONE if f.numerator % 4 == 1 else SIGN | ONE
+    if name == "cospi" and integer:
+        return SIGN | ONE if f.numerator % 2 else ONE
+    if name == "cospi" and f.denominator == 2:
+        return 0
+    if name in ("acos", "acosh") and f == 1:
+        return 0
+    if name in ("atanh", "erfinv") and abs(f) == 1:
+        return x & SIGN | INF
+    if name == "rsqrt" and zero:
+        return x | INF
+    if name == "ndtri" and f in (0, Fraction(1, 2), 1):
+        return SIGN | INF if zero else INF if f == 1 else 0
+    if name == "sigmoid" and zero:
+        return 0x3F000000
     if name == "lgamma":
-        if f > 0:
-            return iv.loggamma(xv)
-        rem = abs(f - 2 * round(f / 2))
-        q = 1 - rem if rem > Fraction(1, 2) else rem
-        qv = iv.mpf(q.numerator) / iv.mpf(q.denominator)
-        s = iv.sin(iv.pi * qv) if q <= Fraction(1, 4) else iv.cos(iv.pi * (iv.mpf(1) / 2 - qv))
-        return iv.log(iv.pi / s) - iv.loggamma(1 - xv)
+        if f <= 0 and integer:
+            return INF
+        if f in (1, 2):
+            return 0
+    if name == "digamma" and f <= 0 and integer:
+        return (x ^ SIGN) | INF if zero else NAN
     return None
 
 
-def _iv_forward_inverse(name: str, f: Fraction, x: int) -> int | None:
-    """Certify inverse functions supported by mpmath.iv via strict forward containment."""
-    if name not in ("asin", "acos", "atan", "lambert_w0"):
-        return None
-    from mpmath import iv, mp
-    mp.prec = 400
-    xf = mp.mpf(f.numerator) / f.denominator
-    if name == "asin":
-        y = _round_mpf_f32(mp.asin(xf), x, name, None)
-        fwd, inc = lambda t: iv.sin(t), True
-    elif name == "acos":
-        y = _round_mpf_f32(mp.acos(xf), x, name, None)
-        fwd, inc = lambda t: iv.cos(t), False
-    elif name == "atan":
-        y = _round_mpf_f32(mp.atan(xf), x, name, None)
-        fwd, inc = lambda t: iv.tan(t), True
-    else:
-        y = _round_mpf_f32(mp.lambertw(xf).real, x, name, None)
-        fwd, inc = lambda t: t * iv.exp(t), True
-
-    m_lo, m_hi = _cell_midpoints(y)
-    check_lo, check_hi = True, True
-    if name in ("asin", "atan"):
-        # Principal range is (-pi/2, pi/2); if a rounding-cell midpoint crosses +/-pi/2,
-        # that side of the cell is automatically satisfied for every finite input.
-        if y == 0x3FC90FDB:  # float(+pi/2)
-            check_hi = False
-        elif y == 0xBFC90FDB:  # float(-pi/2)
-            check_lo = False
-    elif name == "acos":
-        # Principal range is (0, pi); cos is strictly decreasing on [0, pi].
-        if y == 0x00000000:
-            check_lo = False
-        elif y == 0x40490FDB:  # float(pi)
-            check_hi = False
-    elif name == "lambert_w0" and m_lo < -1:
-        m_lo = Fraction(-1)
-
-    for prec in (80, 200, 400, 800):
-        iv.prec = prec
-        target = iv.mpf(f.numerator) / iv.mpf(f.denominator)
-        if inc:
-            ok_lo = (not check_lo) or (fwd(iv.mpf(m_lo.numerator) / iv.mpf(m_lo.denominator)).b < target.a)
-            ok_hi = (not check_hi) or (target.b < fwd(iv.mpf(m_hi.numerator) / iv.mpf(m_hi.denominator)).a)
-        else:
-            ok_lo = (not check_lo) or (target.b < fwd(iv.mpf(m_lo.numerator) / iv.mpf(m_lo.denominator)).a)
-            ok_hi = (not check_hi) or (fwd(iv.mpf(m_hi.numerator) / iv.mpf(m_hi.denominator)).b < target.a)
-        if ok_lo and ok_hi:
-            return y
-    raise ArithmeticError(f"{name}({x:#x}): forward interval failed to certify rounding cell for {y:#x}")
+def _in_domain(name: str, f: Fraction) -> bool:
+    if name in ("log", "log2", "log10", "sqrt", "rsqrt"):
+        return f >= 0
+    if name == "log1p":
+        return f >= -1
+    if name == "acosh":
+        return f >= 1
+    if name in ("asin", "acos", "atanh", "erfinv"):
+        return abs(f) <= 1
+    if name == "ndtri":
+        return 0 <= f <= 1
+    if name == "lambert_w0":                     # the two floats around -1/e
+        return f >= _f32_to_fraction(0xBEBC5AB1)
+    return True
 
 
-def _mp_reference(name: str, f: Fraction):
+def _half_turn(mp, f: Fraction) -> tuple[object, object]:
+    """(sin, cos) of pi f, reducing f exactly first."""
+    rem = f - 2 * round(f / 2)
+    r = abs(rem)
+    q = 1 - r if r > Fraction(1, 2) else r
+    small = min(q, Fraction(1, 2) - q)
+    s, c = mp.sin(mp.pi * small.numerator / small.denominator), mp.cos(mp.pi * small.numerator / small.denominator)
+    if q > Fraction(1, 4):
+        s, c = c, s
+    return -s if rem < 0 else s, -c if r > Fraction(1, 2) else c
+
+
+def _reference(name: str, f: Fraction):
+    """The mathematical function at f, at mpmath's current working precision."""
     from mpmath import mp, mpf
-    xf = mpf(f.numerator) / f.denominator
+    v = mpf(f.numerator) / f.denominator
+
+    def odd(g):
+        return -g(-v) if f < 0 else g(v)
 
     def erfcinv(c):
         x0 = mp.sqrt(-mp.log(c))
@@ -294,144 +259,117 @@ def _mp_reference(name: str, f: Fraction):
                 return x0
         raise ArithmeticError(f"erfcinv({c}): Newton iteration did not converge")
 
-    if name == "erf":
-        return mp.erf(xf)
-    if name == "erfc":
-        return mp.erfc(xf)
+    def lgamma():
+        if f > 0:
+            return mp.loggamma(v)
+        return mp.log(mp.pi / abs(_half_turn(mp, f)[0])) - mp.loggamma(1 - v)
+
+    return {
+        "exp": lambda: mp.exp(v), "exp2": lambda: mpf(2) ** v, "exp10": lambda: mpf(10) ** v,
+        "expm1": lambda: mp.expm1(v), "log": lambda: mp.log(v), "log2": lambda: mp.log(v) / mp.log(2),
+        "log10": lambda: mp.log(v) / mp.log(10), "log1p": lambda: mp.log1p(v),
+        "sin": lambda: mp.sin(v), "cos": lambda: mp.cos(v), "tan": lambda: mp.tan(v),
+        "sinpi": lambda: _half_turn(mp, f)[0], "cospi": lambda: _half_turn(mp, f)[1],
+        "asin": lambda: mp.asin(v), "acos": lambda: mp.acos(v), "atan": lambda: mp.atan(v),
+        "sinh": lambda: odd(lambda a: (mp.expm1(a) - mp.expm1(-a)) / 2),
+        "cosh": lambda: (mp.exp(v) + mp.exp(-v)) / 2,
+        "tanh": lambda: odd(lambda a: -mp.expm1(-2 * a) / (1 + mp.exp(-2 * a))),
+        "asinh": lambda: odd(lambda a: mp.log1p(a + a * a / (1 + mp.sqrt(1 + a * a)))),
+        "acosh": lambda: mp.log1p((v - 1) + mp.sqrt((v - 1) * (v + 1))),
+        "atanh": lambda: odd(lambda a: mp.log1p(2 * a / (1 - a)) / 2),
+        "srgb_encode": lambda: odd(lambda a: (1055 * a ** (mpf(5) / 12) - 55) / 1000),
+        "srgb_decode": lambda: odd(lambda a: ((1000 * a + 55) / 1055) ** (mpf(12) / 5)),
+        "erf": lambda: mp.erf(v), "erfc": lambda: mp.erfc(v),
+        "erfinv": lambda: odd(lambda a: erfcinv(1 - a)),
+        "ndtri": lambda: (-1 if f < Fraction(1, 2) else 1) * mp.sqrt(2) * erfcinv(2 * min(v, 1 - v)),
+        "sigmoid": lambda: 1 / (1 + mp.exp(-v)), "silu": lambda: v / (1 + mp.exp(-v)),
+        "gelu": lambda: v * mp.erfc(-v / mp.sqrt(2)) / 2,
+        "softplus": lambda: v + mp.log1p(mp.exp(-v)) if f > 0 else mp.log1p(mp.exp(v)),
+        "lgamma": lgamma, "digamma": lambda: mp.digamma(v), "lambert_w0": lambda: mp.lambertw(v).real,
+        "bessel_i0": lambda: mp.besseli(0, v), "bessel_j0": lambda: mp.besselj(0, v),
+    }[name]()
+
+
+def _forward_check(name: str, f: Fraction, y: int, tol: int) -> bool:
+    """Whether x lies strictly inside F(rounding cell of y), F being what `name` inverts, with a margin."""
+    from mpmath import mp, mpf
+    m_lo, m_hi = _cell_midpoints(y)
+    # The principal range ends at +-pi/2, or at 0 and pi, inside the cell of the float nearest to it.
+    # F turns around or has its pole there, and no finite x is beyond: that edge holds by itself.
+    below_all = (name, y) in (("asin", 0xBFC90FDB), ("atan", 0xBFC90FDB), ("acos", 0))
+    above_all = (name, y) in (("asin", 0x3FC90FDB), ("atan", 0x3FC90FDB), ("acos", 0x40490FDB))
+    if name == "lambert_w0":
+        m_lo = max(m_lo, Fraction(-1))
+    lo, hi = (mpf(m.numerator) / m.denominator for m in (m_lo, m_hi))
+    target = mpf(f.numerator) / f.denominator
+    if name == "ndtri" and f >= Fraction(1, 2):              # by symmetry: keep the small tail's accuracy
+        target, lo, hi = 1 - target, -hi, -lo
     if name == "erfinv":
-        return erfcinv(1 - xf) if f > 0 else -erfcinv(1 + xf)
-    if name == "ndtri":
-        if f == Fraction(1, 2):
-            return mpf(0)
-        return (-1 if f < Fraction(1, 2) else 1) * mp.sqrt(2) * erfcinv(2 * min(xf, 1 - xf))
-    if name == "gelu":
-        return xf * mp.erfc(-xf / mp.sqrt(2)) / 2
-    if name == "digamma":
-        return mp.digamma(xf)
-    if name == "bessel_i0":
-        return mp.besseli(0, xf)
-    if name == "bessel_j0":
-        return mp.besselj(0, xf)
-    raise KeyError(name)
+        if f < 0:
+            target, lo, hi = -target, -hi, -lo
+        if target >= 0.5:
+            target, lo, hi = 1 - target, hi, lo
+            forward = mp.erfc
+        else:
+            forward = mp.erf
+    else:
+        forward = {"asin": mp.sin, "acos": mp.cos, "atan": mp.tan, "lambert_w0": lambda w: w * mp.exp(w),
+                   "ndtri": lambda s: mp.erfc(-s / mp.sqrt(2)) / 2}[name]
+    if name == "acos":                                       # decreasing
+        lo, hi, below_all, above_all = hi, lo, above_all, below_all
+    f_lo, f_hi = forward(lo), forward(hi)
+    margin = max(abs(target), abs(f_lo), abs(f_hi)) * mpf(2) ** -(mp.prec - (mp.prec - tol) // 4)
+    return (below_all or f_lo + margin < target) and (above_all or target < f_hi - margin)
 
 
 def exact(name: str, x: int) -> int:
-    """Bits of the correctly rounded binary32 result for finite x (certified interval where available)."""
-    alg = _exact_algebraic(name, x)
-    if alg is not None:
-        return alg
+    """Bits of the correctly rounded binary32 result of `name` at the binary32 bit pattern x.
 
+    x must be finite and in the function's domain, endpoints and poles included (`log` at 0, `atanh` at
+    +-1, `lgamma` at -3); NaNs, infinities and out-of-domain inputs raise ValueError. Raises
+    ArithmeticError rather than guess if 800 bits cannot separate the value from a rounding boundary.
+    """
+    if type(x) is not int or not 0 <= x <= 0xFFFFFFFF:
+        raise ValueError(f"{name}: not a binary32 bit pattern: {x!r}")
+    if x & 0x7FFFFFFF >= INF:
+        raise ValueError(f"{name}({x:#x}): exact() is defined for finite inputs only")
     f = _f32_to_fraction(x)
-    # Exact special rational points that would straddle 0 or exact integers in interval arithmetic
-    if name in ("exp", "exp2", "exp10", "cosh", "bessel_i0", "bessel_j0", "erfc") and f == 0:
-        return 0x3F800000
-    if name in ("log", "log2", "log10") and f == 1:
-        return 0
-    if name == "exp2" and f.denominator == 1:
-        return _round_fraction_f32(Fraction(1, 1) << f.numerator if f.numerator >= 0 else Fraction(1, 1 << -f.numerator))
-    if name == "log2" and f > 0 and f.numerator & (f.numerator - 1) == 0 and f.denominator & (f.denominator - 1) == 0:
-        return _round_fraction_f32(Fraction(f.numerator.bit_length() - f.denominator.bit_length()))
-    if name == "exp10" and f.denominator == 1 and 0 <= f.numerator <= 10:
-        return _round_fraction_f32(Fraction(10 ** f.numerator))
-    if name == "log10" and f.denominator == 1 and f.numerator > 0:
-        n, k = f.numerator, 0
-        while n % 10 == 0:
-            n //= 10
-            k += 1
-        if n == 1:
-            return _round_fraction_f32(Fraction(k))
-    if name == "lgamma" and f in (1, 2):
-        return 0
-    if name == "sigmoid" and f == 0:
-        return 0x3F000000
-    if name == "ndtri" and f == Fraction(1, 2):
-        return 0
-    if name in ("expm1", "log1p", "sin", "tan", "sinpi", "asin", "atan", "sinh", "tanh",
-                "asinh", "atanh", "erf", "erfinv", "silu", "gelu", "lambert_w0") and f == 0:
-        return x & 0x80000000
-    if name == "acosh" and f == 1:
-        return 0
-    if name == "acos" and f == 1:
-        return 0
-    if name == "sinpi" and f.denominator == 1:
-        return x & 0x80000000
-    if name == "cospi" and f.denominator == 2 and (f.numerator & 1):
-        return 0
-    if name == "cospi" and f.denominator == 1:
-        return 0x3F800000 if (f.numerator % 2 == 0) else 0xBF800000
-    if name == "sinpi" and f.denominator == 2 and (f.numerator & 1):
-        return 0x3F800000 if (f.numerator % 4 == 1) else 0xBF800000
+    if not _in_domain(name, f):
+        raise ValueError(f"{name}({x:#x}): outside the function's domain")
+    for settle in (_exact_point, _exact_algebraic):
+        y = settle(name, x, f)
+        if y is not None:
+            return y
 
-    # Certified forward-interval inverse check (asin, acos, atan, lambert_w0)
-    fwd_inv = _iv_forward_inverse(name, f, x)
-    if fwd_inv is not None:
-        return fwd_inv
-
-    # Certified directed-interval evaluation via mpmath.iv (adaptive 80 -> 200 -> 400 -> 800 bits)
-    from mpmath import iv, mp, mpf
-    for prec in (80, 200, 400, 800):
-        iv.prec = prec
-        box = _iv_eval(name, f)
-        if box is None:
-            break
-        mp.prec = prec
-        lo_bits = _round_mpf_f32(mpf(box.a), x, name, None)
-        hi_bits = _round_mpf_f32(mpf(box.b), x, name, None)
-        if lo_bits == hi_bits:
-            return lo_bits
-    else:
-        raise ArithmeticError(f"{name}({x:#x}): directed interval still straddles a rounding boundary at 800 bits")
-
-    # Multi-precision fallback with adaptive escalation + forward check for erfinv/ndtri
-    for prec, tol in ((200, 100), (400, 200), (800, 400)):
-        mp.prec = prec
-        val = _mp_reference(name, f)
-        try:
-            y = _round_mpf_f32(val, x, name, tol)
-        except ArithmeticError:
-            if prec == 800:
-                raise
-            continue
-        if name in ("erfinv", "ndtri"):
-            m_lo, m_hi = _cell_midpoints(y)
-            lo_m = mpf(m_lo.numerator) / m_lo.denominator
-            hi_m = mpf(m_hi.numerator) / m_hi.denominator
-            if name == "erfinv":
-                af = mpf(abs(f).numerator) / abs(f).denominator
-                if f < 0:
-                    lo_m, hi_m = -hi_m, -lo_m
-                f_lo, f_hi = (mp.erf(lo_m), mp.erf(hi_m)) if abs(f) < Fraction(1, 2) else (mp.erfc(hi_m), mp.erfc(lo_m))
-                tgt = af if abs(f) < Fraction(1, 2) else 1 - af
-            else:
-                # ndtri: Phi(m_lo) < p < Phi(m_hi)
-                if f < Fraction(1, 2):
-                    f_lo = mp.erfc(-lo_m / mp.sqrt(2)) / 2
-                    f_hi = mp.erfc(-hi_m / mp.sqrt(2)) / 2
-                    tgt = mpf(f.numerator) / f.denominator
-                else:
-                    f_lo = mp.erfc(hi_m / mp.sqrt(2)) / 2
-                    f_hi = mp.erfc(lo_m / mp.sqrt(2)) / 2
-                    tgt = mpf((1 - f).numerator) / (1 - f).denominator
-            margin = max(abs(tgt), abs(f_lo), abs(f_hi)) * mpf(2) ** (-tol)
-            if not (f_lo + margin < tgt < f_hi - margin):
-                if prec == 800:
-                    raise ArithmeticError(f"{name}({x:#x}): forward containment check failed for {y:#x}")
+    from mpmath import mp, mpf
+    before = None                                            # (bits, value) one precision down
+    for prec, tol in TIERS:
+        with mp.workprec(prec):
+            v = _reference(name, f)
+            y, to_tie = _round_mpf_f32(v)
+            if to_tie < mpf(2) ** -tol:
+                before = None
                 continue
-        return y
-    raise ArithmeticError(f"{name}({x:#x}): could not certify rounding")
+            if before is not None and before[0] == y:
+                ulp = mp.ldexp(mpf(1), max(mp.frexp(abs(v))[1] - 24, -149))
+                agree = abs(v - before[1]) < ulp * to_tie * mpf(2) ** -16
+                if agree and (name not in INVERSES or _forward_check(name, f, y, tol)):
+                    return y
+            before = y, v
+    raise ArithmeticError(f"{name}({x:#x}): unresolved near-tie at {TIERS[-1][0]} bits")
 
 
-def build(directory: str) -> str:
+def build(directory: str, generated: Path = GENERATED) -> str:
     out = f"{directory}/prove"
-    subprocess.run(["cc", "-O3", "-std=c11", "-Wall", "-Werror", "-ffp-contract=off", "-I", str(GENERATED),
+    subprocess.run(["cc", "-O3", "-std=c11", "-Wall", "-Werror", "-ffp-contract=off", "-I", str(generated),
                     str(HERE / "prove.c"), "-o", out, "-lm", "-lpthread"], check=True)
     return out
 
 
 def validate_step_and_threads(step: int, threads: int) -> None:
-    if not isinstance(step, int) or step < 1 or step > (1 << 28) or (step & (step - 1)):
+    if type(step) is not int or step < 1 or step > (1 << 28) or (step & (step - 1)):
         raise ValueError(f"step must be a power of two in [1, 2^28], got {step!r}")
-    if not isinstance(threads, int) or not (1 <= threads <= 16):
+    if type(threads) is not int or not (1 <= threads <= 16):
         raise ValueError(f"threads must be in [1, 16], got {threads!r}")
 
 

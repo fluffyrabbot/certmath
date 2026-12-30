@@ -1,6 +1,12 @@
+/* @ts-self-types="./certify.d.ts" */
 // Run a certmath function on this device's GPU, fingerprint the output per 1/16th chunk, and
-// optionally compare the WGSL built-in against the proven integer reference with separated
-// finite-ULP, lowest-binade flush, wrong-sign, unexpected NaN/Inf, and WGSL-spec-domain metrics.
+// optionally compare the WGSL built-in with the proven integer reference.
+//
+// Every built-in is measured over all inputs where x and the true result are normal floats. Beyond that,
+// a built-in is judged only where WGSL states a bound for it directly:
+//   kind "spec"      an explicit WGSL bound, checked so that a conforming device can never fail it;
+//   kind "anomaly"   no direct bound; only results that no use could tolerate are counted, as anomalies;
+//   kind "unjudged"  WGSL derives its accuracy from other expressions. Measured, and no verdict given.
 
 const MAX_BATCH = 2 ** 24;
 const MIN_BATCH = 2 ** 18;
@@ -9,172 +15,141 @@ const PER_INVOCATION = 256;
 const WORKGROUP_SIZE = 64;
 const TARGET_BATCH_MS = 150;
 const SLOT_COUNT = 16;
+const NONE = 0xffffffff;
 
-// WGSL Floating Point Accuracy contracts (https://www.w3.org/TR/WGSL/#floating-point-accuracy).
-// `inSpec`: WGSL expression in (v: f32, ax: u32, ay: u32) defining where the spec bounds accuracy
-// (excluding the lowest normal binade ay < 0x01000000u where permitted subnormal FTZ dominates).
-// `violation`: WGSL expression in (v, b, y, bf, yf, dist) true when an in-spec finite result
-// violates the numeric bound (NaN/Inf inside spec are always counted separately as violations).
+const NORMAL = "x and result normal";
+const unjudged = (expr, basis) => ({
+  expr, kind: "unjudged", domainLabel: NORMAL, boundLabel: `inherited from ${basis}`, domain: "false", fails: "false",
+});
+
+// https://www.w3.org/TR/WGSL/#floating-point-accuracy
+// `domain` and `fails` are WGSL conditions over v = x, ax and ay = the bits of |x| and |reference|,
+// err = |built-in - reference| and half_ulps, the same distance in half ULPs of the reference, rounded
+// down. The reference is itself up to half an ULP from the true value, so each limit allows that much more.
+// Where the true result falls in the lowest normal binade, a permitted error may turn it subnormal and a
+// permitted flush then into zero, so ULP bounds are checked from 2^-125 up.
+const ULP_DOMAIN = "ay >= 0x01000000u";
+// Within a factor of two of overflow, a permitted error may also reach infinity.
+const EXP = {
+  kind: "spec",
+  domainLabel: "2^-125 <= result < 2^127",
+  boundLabel: "3 + 2|x| ULP",
+  domain: `${ULP_DOMAIN} && ay < 0x7f000000u`,
+  fails: "half_ulps > 2u * u32(ceil(3.0 + 2.0 * abs(v))) + 1u",
+};
+const LOG = {
+  kind: "spec",
+  domainLabel: "0.5 <= x <= 2",
+  boundLabel: "2^-21 absolute",
+  domain: "x >= 0x3f000000u && x <= 0x40000000u",
+  fails: "err > 5.07e-7",                         // 2^-21 + 2^-25
+};
+const SINE = {
+  kind: "spec",
+  domainLabel: "|x| <= 3.1415925",                // the largest float below pi
+  boundLabel: "2^-11 absolute",
+  domain: "ax <= 0x40490fdau",
+  fails: "err > 0.0004884",                       // 2^-11 + 2^-25
+};
+
 export const WGSL_BUILTINS = {
-  exp: {
-    expr: "exp(v)",
-    domainLabel: "normal (|y| >= 2^-125)",
-    boundLabel: "3 + 2|x| ULP",
-    inSpec: "ax >= 0x01000000u && ay >= 0x01000000u",
-    violation: "dist > u32(min(4294967000.0, ceil(3.0 + 2.0 * abs(v))))",
-  },
-  exp2: {
-    expr: "exp2(v)",
-    domainLabel: "normal (|y| >= 2^-125)",
-    boundLabel: "3 + 2|x| ULP",
-    inSpec: "ax >= 0x01000000u && ay >= 0x01000000u",
-    violation: "dist > u32(min(4294967000.0, ceil(3.0 + 2.0 * abs(v))))",
-  },
-  log: {
-    expr: "log(v)",
-    domainLabel: "x > 0 (|y| >= 2^-125)",
-    boundLabel: "2^-21 on [0.5, 2], 3 ULP outside",
-    inSpec: "v > 0.0 && ay >= 0x01000000u",
-    violation: "select(dist > 3u, abs(bf - yf) > 4.76837158203125e-7, v >= 0.5 && v <= 2.0)",
-  },
-  log2: {
-    expr: "log2(v)",
-    domainLabel: "x > 0 (|y| >= 2^-125)",
-    boundLabel: "2^-21 on [0.5, 2], 3 ULP outside",
-    inSpec: "v > 0.0 && ay >= 0x01000000u",
-    violation: "select(dist > 3u, abs(bf - yf) > 4.76837158203125e-7, v >= 0.5 && v <= 2.0)",
-  },
-  sin: {
-    expr: "sin(v)",
-    domainLabel: "|x| <= pi",
-    boundLabel: "2^-11 abs",
-    inSpec: "abs(v) <= 3.14159274 && ay >= 0x01000000u",
-    violation: "abs(bf - yf) > 0.00048828125",
-  },
-  cos: {
-    expr: "cos(v)",
-    domainLabel: "|x| <= pi",
-    boundLabel: "2^-11 abs",
-    inSpec: "abs(v) <= 3.14159274 && ay >= 0x01000000u",
-    violation: "abs(bf - yf) > 0.00048828125",
-  },
-  tan: {
-    expr: "tan(v)",
-    domainLabel: "|x| <= pi",
-    boundLabel: "inherited (sin/cos)",
-    inSpec: "abs(v) <= 3.14159274 && ay >= 0x01000000u",
-    violation: "false",
-  },
-  asin: {
-    expr: "asin(v)",
-    domainLabel: "|x| <= 1",
-    boundLabel: "inherited polynomial",
-    inSpec: "abs(v) <= 1.0 && ay >= 0x01000000u",
-    violation: "false",
-  },
-  acos: {
-    expr: "acos(v)",
-    domainLabel: "|x| <= 1",
-    boundLabel: "inherited polynomial",
-    inSpec: "abs(v) <= 1.0 && ay >= 0x01000000u",
-    violation: "false",
-  },
+  exp: { expr: "exp(v)", ...EXP },
+  exp2: { expr: "exp2(v)", ...EXP },
+  log: { expr: "log(v)", ...LOG },
+  log2: { expr: "log2(v)", ...LOG },
+  sin: { expr: "sin(v)", ...SINE },
+  cos: { expr: "cos(v)", ...SINE },
+  tan: unjudged("tan(v)", "sin(x) / cos(x)"),
+  asin: unjudged("asin(v)", "atan2(x, sqrt(1 - x * x))"),
+  acos: unjudged("acos(v)", "atan2(sqrt(1 - x * x), x)"),
   atan: {
     expr: "atan(v)",
-    domainLabel: "normal (|y| >= 2^-125)",
+    kind: "spec",
+    domainLabel: "|result| >= 2^-125",
     boundLabel: "4096 ULP",
-    inSpec: "ax >= 0x01000000u && ay >= 0x01000000u",
-    violation: "dist > 4096u",
+    domain: ULP_DOMAIN,
+    fails: "half_ulps > 8193u",
   },
-  sinh: {
-    expr: "sinh(v)",
-    domainLabel: "normal (|y| >= 2^-125)",
-    boundLabel: "inherited",
-    inSpec: "ax >= 0x01000000u && ay >= 0x01000000u",
-    violation: "false",
-  },
-  cosh: {
-    expr: "cosh(v)",
-    domainLabel: "normal (|y| >= 2^-125)",
-    boundLabel: "inherited",
-    inSpec: "ax >= 0x01000000u && ay >= 0x01000000u",
-    violation: "false",
-  },
+  sinh: unjudged("sinh(v)", "(exp(x) - exp(-x)) * 0.5"),
+  cosh: unjudged("cosh(v)", "(exp(x) + exp(-x)) * 0.5"),
   tanh: {
     expr: "tanh(v)",
-    domainLabel: "normal (|y| >= 2^-125)",
-    boundLabel: "inherited (finite everywhere)",
-    inSpec: "ax >= 0x01000000u && ay >= 0x01000000u",
-    violation: "false",
+    kind: "anomaly",
+    domainLabel: "|x| <= 80",
+    boundLabel: "NaN, infinity or off by more than 0.001",
+    domain: "ax <= 0x42a00000u",
+    fails: "err > 1e-3",
   },
-  asinh: {
-    expr: "asinh(v)",
-    domainLabel: "normal (|y| >= 2^-125)",
-    boundLabel: "inherited",
-    inSpec: "ax >= 0x01000000u && ay >= 0x01000000u",
-    violation: "false",
-  },
-  acosh: {
-    expr: "acosh(v)",
-    domainLabel: "x >= 1 (|y| >= 2^-125)",
-    boundLabel: "inherited",
-    inSpec: "v >= 1.0 && ay >= 0x01000000u",
-    violation: "false",
-  },
-  atanh: {
-    expr: "atanh(v)",
-    domainLabel: "|x| < 1 (|y| >= 2^-125)",
-    boundLabel: "inherited",
-    inSpec: "abs(v) < 1.0 && ay >= 0x01000000u",
-    violation: "false",
-  },
-  sqrt: {
-    expr: "sqrt(v)",
-    domainLabel: "x >= 0 (|y| >= 2^-125)",
-    boundLabel: "inherited (1/inverseSqrt)",
-    inSpec: "v >= 0.0 && ay >= 0x01000000u",
-    violation: "false",
-  },
+  asinh: unjudged("asinh(v)", "log(x + sqrt(x * x + 1))"),
+  acosh: unjudged("acosh(v)", "log(x + sqrt(x * x - 1))"),
+  atanh: unjudged("atanh(v)", "log((1 + x) / (1 - x)) * 0.5"),
+  sqrt: unjudged("sqrt(v)", "1 / inverseSqrt(x)"),
   rsqrt: {
     expr: "inverseSqrt(v)",
-    domainLabel: "x > 0 (|y| >= 2^-125)",
+    kind: "spec",
+    domainLabel: "x > 0",
     boundLabel: "2 ULP",
-    inSpec: "v > 0.0 && ay >= 0x01000000u",
-    violation: "dist > 2u",
+    domain: "x < 0x80000000u",
+    // At a power of two WGSL's ULP is the smaller gap, the one below it. The result is exactly a power of
+    // two, known without rounding, when x is one too; then 2 ULP are 2 half ULPs of the binade above.
+    fails: "half_ulps > select(5u, 2u, ((ax | ay) & 0x007fffffu) == 0u)",
   },
 };
 
 function normalizeSpec(builtin) {
   if (!builtin) return null;
-  if (typeof builtin === "string") {
-    return { expr: builtin, inSpec: "ax >= 0x01000000u && ay >= 0x01000000u", violation: "false" };
-  }
-  return builtin;
+  return typeof builtin === "string" ? { ...unjudged(builtin, "its definition"), boundLabel: "not judged" } : builtin;
 }
+
+const COMPARE_FUNCTIONS = `
+fn probe_ordered(u: u32) -> u32 {
+  let u0 = select(u, 0u, (u & 0x7fffffffu) == 0u);
+  return select(u0 + 0x80000000u, 0x80000000u - (u0 & 0x7fffffffu), (u0 & 0x80000000u) != 0u);
+}
+// |b - y| in half ULPs of y's binade for normal |y|, never too big: past the next binade it stops counting.
+fn probe_half_ulps(ab: u32, ay: u32) -> u32 {
+  let low = ay & 0x7f800000u;
+  let high = low + 0x00800000u;
+  if (ab < low) { return 2u * (ay - low) + min(low - ab, 0x00800000u); }
+  if (ab >= high) { return 2u * (high - ay) + 4u * min(ab - high, 0x00800000u); }
+  return 2u * (max(ab, ay) - min(ab, ay));
+}`;
+
+/** WGSL statements that judge one input. Shared by the sweep and the replay, so both mean the same. */
+const compare = (spec) => `
+      let v = bitcast<f32>(x);
+      let bf = ${spec.expr};
+      let b = bitcast<u32>(bf);
+      let yf = bitcast<f32>(y);
+      let ab = b & 0x7fffffffu;
+      let is_nonfinite = ab >= 0x7f800000u;
+      let is_wrong_sign = ab != 0u && ((b ^ y) & 0x80000000u) != 0u;
+      let half_ulps = select(probe_half_ulps(ab, ay), 0xffffffffu, is_wrong_sign);
+      let err = abs(bf - yf);
+      let in_domain = (${spec.domain});
+      let is_failure = in_domain && b != y && (is_nonfinite || (${spec.fails}));`;
+
+const IS_NORMAL = "ax >= 0x00800000u && ax < 0x7f800000u && ay >= 0x00800000u && ay < 0x7f800000u";
 
 /**
  * The compute shader for one function.
- * `builtin` may be null, a WGSL expression string, or a spec object from WGSL_BUILTINS.
+ * `builtin` may be null, a WGSL expression in v, or a spec object like those in WGSL_BUILTINS.
  */
 export function shader(library, name, builtin) {
   const spec = normalizeSpec(builtin);
   return `${library}
 @group(0) @binding(0) var<storage, read_write> total: array<atomic<u32>, ${SLOT_COUNT}>;
 @group(0) @binding(1) var<uniform> batch: vec4<u32>;   // first input, stride
-
-fn certmath_ordered_f32(u: u32) -> u32 {
-  let u0 = select(u, 0u, (u & 0x7fffffffu) == 0u);
-  return select(u0 + 0x80000000u, 0x80000000u - (u0 & 0x7fffffffu), (u0 & 0x80000000u) != 0u);
-}
+${COMPARE_FUNCTIONS}
 
 @compute @workgroup_size(${WORKGROUP_SIZE})
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   var d0 = 0u; var d1 = 0u;
-  var compared = 0u; var differ = 0u; var finite_worst = 0u;
+  var compared = 0u; var differ = 0u; var worst = 0u;
   var nonfinite = 0u; var flushed = 0u; var wrong_sign = 0u;
-  var spec_compared = 0u; var spec_differ = 0u; var spec_worst = 0u;
-  var spec_nonfinite = 0u; var spec_wrong_sign = 0u; var spec_violations = 0u;
-  var nonfinite_x = 0xffffffffu; var violation_x = 0xffffffffu;
+  var domain_compared = 0u; var domain_differ = 0u; var domain_worst = 0u;
+  var domain_nonfinite = 0u; var domain_wrong_sign = 0u; var failures = 0u;
+  var nonfinite_x = 0xffffffffu; var failure_x = 0xffffffffu;
   for (var i = 0u; i < ${PER_INVOCATION}u; i++) {
     let x = batch.x + (id.x * ${PER_INVOCATION}u + i) * batch.y;
     let y = certmath_${name}_bits(x);
@@ -185,43 +160,32 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     ${spec ? `
     let ax = x & 0x7fffffffu;
     let ay = y & 0x7fffffffu;
-    if (ax >= 0x00800000u && ax < 0x7f800000u && ay >= 0x00800000u && ay < 0x7f800000u) {
+    if (${IS_NORMAL}) {${compare(spec)}
       compared++;
-      let v = bitcast<f32>(x);
-      let bf = ${spec.expr};
-      let b = bitcast<u32>(bf);
-      let yf = bitcast<f32>(y);
-      let in_spec = (${spec.inSpec});
-      if (in_spec) { spec_compared++; }
+      if (in_domain) { domain_compared++; }
       if (b != y) {
         differ++;
-        if (in_spec) { spec_differ++; }
-        let ab = b & 0x7fffffffu;
-        if (ab >= 0x7f800000u) {
+        if (in_domain) { domain_differ++; }
+        if (is_nonfinite) {
           nonfinite++;
           nonfinite_x = min(nonfinite_x, x);
-          if (in_spec) {
-            spec_nonfinite++;
-            spec_violations++;
-            violation_x = min(violation_x, x);
-          }
+          if (in_domain) { domain_nonfinite++; }
         } else if (ab == 0u && ay < 0x01000000u) {
           flushed++;
         } else {
-          let ob = certmath_ordered_f32(b);
-          let oy = certmath_ordered_f32(y);
+          let ob = probe_ordered(b);
+          let oy = probe_ordered(y);
           let dist = max(ob, oy) - min(ob, oy);
-          finite_worst = max(finite_worst, dist);
-          let bad_sign = (ab != 0u) && (((b ^ y) & 0x80000000u) != 0u);
-          if (bad_sign) { wrong_sign++; }
-          if (in_spec) {
-            spec_worst = max(spec_worst, dist);
-            if (bad_sign) { spec_wrong_sign++; }
-            if (${spec.violation} || (ab == 0u && ay >= 0x01000000u) || bad_sign) {
-              spec_violations++;
-              violation_x = min(violation_x, x);
-            }
+          worst = max(worst, dist);
+          if (is_wrong_sign) { wrong_sign++; }
+          if (in_domain) {
+            domain_worst = max(domain_worst, dist);
+            if (is_wrong_sign) { domain_wrong_sign++; }
           }
+        }
+        if (is_failure) {
+          failures++;
+          failure_x = min(failure_x, x);
         }
       }
     }` : ""}
@@ -230,43 +194,52 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   atomicAdd(&total[1], d1);
   atomicAdd(&total[2], compared);
   atomicAdd(&total[3], differ);
-  atomicMax(&total[4], finite_worst);
+  atomicMax(&total[4], worst);
   atomicAdd(&total[5], nonfinite);
   atomicAdd(&total[6], flushed);
   atomicAdd(&total[7], wrong_sign);
-  atomicAdd(&total[8], spec_compared);
-  atomicAdd(&total[9], spec_differ);
-  atomicMax(&total[10], spec_worst);
-  atomicAdd(&total[11], spec_nonfinite);
-  atomicAdd(&total[12], spec_wrong_sign);
-  atomicAdd(&total[13], spec_violations);
-  if (nonfinite_x != 0xffffffffu) { atomicMin(&total[14], nonfinite_x); }
-  if (violation_x != 0xffffffffu) { atomicMin(&total[15], violation_x); }
+  atomicAdd(&total[8], domain_compared);
+  atomicAdd(&total[9], domain_differ);
+  atomicMax(&total[10], domain_worst);
+  atomicAdd(&total[11], domain_nonfinite);
+  atomicAdd(&total[12], domain_wrong_sign);
+  atomicAdd(&total[13], failures);
+  atomicMin(&total[14], nonfinite_x);
+  atomicMin(&total[15], failure_x);
 }`;
 }
 
-/** Evaluate a single witness input on the GPU to capture exact (x, expectedBits, builtinBits). */
+/**
+ * Evaluate one input again by itself: the exact bits of x, the reference and the built-in, and how the
+ * built-in's answer is judged this time (`nonfinite`, `failure`).
+ */
 export async function probeWitness(device, library, name, builtin, x) {
   const spec = normalizeSpec(builtin);
   if (!spec || x === null || x === undefined) return null;
   const code = `${library}
-@group(0) @binding(0) var<storage, read_write> out: array<u32, 2>;
+@group(0) @binding(0) var<storage, read_write> out: array<u32, 4>;
 @group(0) @binding(1) var<uniform> inp: vec4<u32>;
+${COMPARE_FUNCTIONS}
 @compute @workgroup_size(1)
 fn main() {
   let x = inp.x;
-  out[0] = certmath_${name}_bits(x);
-  let v = bitcast<f32>(x);
-  out[1] = bitcast<u32>(${spec.expr});
+  let y = certmath_${name}_bits(x);
+  let ax = x & 0x7fffffffu;
+  let ay = y & 0x7fffffffu;
+  let is_normal = ${IS_NORMAL};${compare(spec)}
+  out[0] = y;
+  out[1] = b;
+  out[2] = select(0u, 1u, is_normal && is_nonfinite);
+  out[3] = select(0u, 1u, is_normal && is_failure);
 }`;
   const module = device.createShaderModule({ code });
   const pipeline = await device.createComputePipelineAsync({
     layout: "auto", compute: { module, entryPoint: "main" },
   });
   const usage = GPUBufferUsage;
-  const out = device.createBuffer({ size: 8, usage: usage.STORAGE | usage.COPY_SRC });
+  const out = device.createBuffer({ size: 16, usage: usage.STORAGE | usage.COPY_SRC });
   const inp = device.createBuffer({ size: 16, usage: usage.UNIFORM | usage.COPY_DST });
-  const read = device.createBuffer({ size: 8, usage: usage.MAP_READ | usage.COPY_DST });
+  const read = device.createBuffer({ size: 16, usage: usage.MAP_READ | usage.COPY_DST });
   try {
     device.queue.writeBuffer(inp, 0, new Uint32Array([x >>> 0, 0, 0, 0]));
     const group = device.createBindGroup({
@@ -279,7 +252,7 @@ fn main() {
     pass.setBindGroup(0, group);
     pass.dispatchWorkgroups(1);
     pass.end();
-    encoder.copyBufferToBuffer(out, 0, read, 0, 8);
+    encoder.copyBufferToBuffer(out, 0, read, 0, 16);
     device.queue.submit([encoder.finish()]);
     await read.mapAsync(GPUMapMode.READ);
     const words = new Uint32Array(read.getMappedRange().slice(0));
@@ -298,10 +271,22 @@ fn main() {
       expectedFloat: fmt(expectedFloat),
       builtinHex: hex(words[1]),
       builtinFloat: fmt(builtinFloat),
+      nonfinite: words[2] === 1,
+      failure: words[3] === 1,
     };
   } finally {
     for (const b of [out, inp, read]) b.destroy();
   }
+}
+
+/** The lowest input bit pattern of one category that the sweep came across, replayed to confirm it. */
+async function witness(device, library, name, builtin, x, category, range) {
+  const { nonfinite, failure, ...seen } = await probeWitness(device, library, name, builtin, x);
+  return {
+    category, range, selection: "first found",
+    reproduced: category === "nonfinite" ? nonfinite : failure,
+    ...seen,
+  };
 }
 
 const hex = (n) => (n >>> 0).toString(16).padStart(8, "0");
@@ -324,13 +309,16 @@ export async function certify(device, library, name, {
   signal = null,
   onProgress = null,
 } = {}) {
-  if (!(Number.isInteger(Math.log2(stride)) && stride >= 1 && stride <= 2 ** 14)) {
+  if (!Number.isSafeInteger(stride) || stride < 1 || stride > 2 ** 14 || (stride & (stride - 1)) !== 0) {
     throw new RangeError("stride must be a power of two up to 2^14");
   }
-  const activeChunks = chunkIndices ?? Array.from({ length: 16 }, (_, i) => i);
+  const activeChunks = chunkIndices === null || chunkIndices === undefined
+    ? Array.from({ length: 16 }, (_, i) => i) : chunkIndices;
   if (!Array.isArray(activeChunks) || activeChunks.length === 0 ||
-      activeChunks.some((c) => !Number.isInteger(c) || c < 0 || c > 15)) {
-    throw new RangeError("chunks must be a non-empty list of integers in [0, 15]");
+      // Array.from, because every() and some() skip the holes of a sparse array
+      !Array.from(activeChunks).every((c) => Number.isInteger(c) && c >= 0 && c <= 15) ||
+      new Set(activeChunks).size !== activeChunks.length) {
+    throw new RangeError("chunks must be a non-empty list of distinct integers in [0, 15]");
   }
   if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
 
@@ -356,8 +344,8 @@ export async function certify(device, library, name, {
   });
 
   const zeroSlots = new Uint32Array(SLOT_COUNT);
-  zeroSlots[14] = 0xffffffff;
-  zeroSlots[15] = 0xffffffff;
+  zeroSlots[14] = NONE;
+  zeroSlots[15] = NONE;
 
   try {
     const group = device.createBindGroup({
@@ -385,20 +373,17 @@ export async function certify(device, library, name, {
         pass.setBindGroup(0, group);
         pass.dispatchWorkgroups(count / PER_INVOCATION / WORKGROUP_SIZE);
         pass.end();
+        done += count;
+        if (done === perChunk) encoder.copyBufferToBuffer(total, 0, read, idx * slotBytes, slotBytes);
         device.queue.submit([encoder.finish()]);
         await device.queue.onSubmittedWorkDone();
         const elapsed = Math.max(1, performance.now() - dispatchStart);
-        done += count;
         if (!calibrated && count === batchSize) {
           const desired = Math.floor(count * (targetBatchMs / elapsed));
           batchSize = clampPowerOfTwo(desired, Math.min(MIN_BATCH, perChunk), Math.min(MAX_BATCH, perChunk));
           calibrated = true;
         }
       }
-      const encoder = device.createCommandEncoder();
-      encoder.copyBufferToBuffer(total, 0, read, idx * slotBytes, slotBytes);
-      device.queue.submit([encoder.finish()]);
-      await device.queue.onSubmittedWorkDone();
       onProgress?.((idx + 1) / activeChunks.length);
     }
 
@@ -406,66 +391,50 @@ export async function certify(device, library, name, {
     const words = new Uint32Array(read.getMappedRange().slice(0));
     const seconds = (performance.now() - start) / 1000;
 
-    let d0 = 0, d1 = 0, compared = 0, differ = 0, finiteWorst = 0;
-    let nonfinite = 0, flushed = 0, wrongSign = 0;
-    let specCompared = 0, specDiffer = 0, specWorst = 0;
-    let specNonfinite = 0, specWrongSign = 0, specViolations = 0;
-    let nonfiniteX = null, violationX = null;
-    const chunks = [];
-
-    for (let i = 0; i < activeChunks.length; i++) {
-      const o = i * SLOT_COUNT;
-      chunks.push(hex(words[o + 1]) + hex(words[o]));
-      d0 = (d0 + words[o]) >>> 0;
-      d1 = (d1 + words[o + 1]) >>> 0;
-      compared += words[o + 2];
-      differ += words[o + 3];
-      finiteWorst = Math.max(finiteWorst, words[o + 4]);
-      nonfinite += words[o + 5];
-      flushed += words[o + 6];
-      wrongSign += words[o + 7];
-      specCompared += words[o + 8];
-      specDiffer += words[o + 9];
-      specWorst = Math.max(specWorst, words[o + 10]);
-      specNonfinite += words[o + 11];
-      specWrongSign += words[o + 12];
-      specViolations += words[o + 13];
-      if (words[o + 14] !== 0xffffffff && (nonfiniteX === null || words[o + 14] < nonfiniteX)) {
-        nonfiniteX = words[o + 14];
-      }
-      if (words[o + 15] !== 0xffffffff && (violationX === null || words[o + 15] < violationX)) {
-        violationX = words[o + 15];
-      }
-    }
-
-    const witnesses = {};
-    if (builtin && nonfiniteX !== null) {
-      witnesses.nonfinite = await probeWitness(device, library, name, builtin, nonfiniteX);
-    }
-    if (builtin && violationX !== null && violationX !== nonfiniteX) {
-      witnesses.specViolation = await probeWitness(device, library, name, builtin, violationX);
-    }
-
-    return {
-      digest: hex(d1) + hex(d0),
+    const chunks = activeChunks.map((_, i) => hex(words[i * SLOT_COUNT + 1]) + hex(words[i * SLOT_COUNT]));
+    const slot = (k) => activeChunks.map((_, i) => words[i * SLOT_COUNT + k]);
+    const sum = (k) => slot(k).reduce((a, b) => a + b, 0);
+    const max = (k) => Math.max(...slot(k));
+    const first = (k) => Math.min(...slot(k));
+    const result = {
+      digest: hex(sum(1) % 2 ** 32) + hex(sum(0) % 2 ** 32),
       chunks,
-      chunksChecked: activeChunks,
+      chunksChecked: [...activeChunks],
       stride,
       seconds,
-      compared,
-      differ,
-      worst: finiteWorst,
-      nonfinite,
-      flushed,
-      wrongSign,
-      spec: builtin ? {
-        compared: specCompared,
-        differ: specDiffer,
-        worst: specWorst,
-        nonfinite: specNonfinite,
-        wrongSign: specWrongSign,
-        violations: specViolations,
-      } : null,
+    };
+    const spec = normalizeSpec(builtin);
+    if (!spec) return result;
+
+    const judged = spec.kind !== "unjudged";
+    const witnesses = {};
+    if (first(14) !== NONE) {
+      witnesses.nonfinite = await witness(device, library, name, spec, first(14), "nonfinite", NORMAL);
+    }
+    if (first(15) !== NONE) {
+      const key = spec.kind === "spec" ? "specViolation" : "anomaly";
+      witnesses[key] = await witness(device, library, name, spec, first(15), key, spec.domainLabel);
+    }
+    return {
+      ...result,
+      compared: sum(2),
+      differ: sum(3),
+      worst: max(4),
+      nonfinite: sum(5),
+      flushed: sum(6),
+      wrongSign: sum(7),
+      spec: {
+        kind: spec.kind,
+        domain: spec.domainLabel,
+        bound: spec.boundLabel,
+        compared: judged ? sum(8) : null,
+        differ: judged ? sum(9) : null,
+        worst: judged ? max(10) : null,
+        nonfinite: judged ? sum(11) : null,
+        wrongSign: judged ? sum(12) : null,
+        violations: spec.kind === "spec" ? sum(13) : null,
+        anomalies: spec.kind === "anomaly" ? sum(13) : null,
+      },
       witnesses: Object.keys(witnesses).length ? witnesses : null,
     };
   } finally {

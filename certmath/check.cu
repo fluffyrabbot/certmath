@@ -1,5 +1,6 @@
 // Fingerprint functions on an NVIDIA GPU:  check STEP NAME...
 // Built as plain C++ this does the same on the CPU, which tests it without a GPU.
+#include <cfloat>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -11,6 +12,8 @@
 #else
 #define DEVICE
 #endif
+
+static_assert(sizeof(float) == 4 && FLT_RADIX == 2 && FLT_MANT_DIG == 24, "float must be IEEE binary32");
 
 struct Digest { uint32_t d0, d1; };
 
@@ -83,8 +86,20 @@ template <class F> static void run(const char *name, uint32_t step) {
 #define WRAP(NAME) struct NAME##_bits { DEVICE uint32_t operator()(uint32_t x) const { return certmath_##NAME##_bits(x); } };
 EACH(WRAP)
 
+// Decimal digits only: no sign, no space, nothing after the number. 0 if malformed or above 2^14.
+static uint32_t parse_step(const char *s) {
+    uint32_t v = 0;
+    if (!*s) return 0;
+    for (; *s; s++) {
+        if (*s < '0' || *s > '9') return 0;
+        v = v * 10 + (uint32_t)(*s - '0');
+        if (v > 1u << 14) return 0;
+    }
+    return v;
+}
+
 int main(int argc, char **argv) {
-    const uint32_t step = argc > 1 ? (uint32_t)atoi(argv[1]) : 0;
+    const uint32_t step = argc > 1 ? parse_step(argv[1]) : 0;
     if (step == 0 || step > 1u << 14 || (step & (step - 1))) {
         fprintf(stderr, "usage: check STEP NAME...  (STEP a power of two up to 16384)\n");
         return 2;

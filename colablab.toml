@@ -1,7 +1,7 @@
 [job]
 name = "certmath-nvidia"
 repo = "certmath"
-description = "Run certmath on every binary32 input on an NVIDIA GPU through CUDA and WebGPU, and compare all 16 chunks per function against certs.json"
+description = "Run certmath on every binary32 input on an NVIDIA GPU through CUDA, and through WebGPU where the driver allows, and compare all 16 chunks per function against certs.json"
 warm_group = "gpu-check"
 tags = ["certmath", "conformance", "cuda", "webgpu"]
 
@@ -40,5 +40,7 @@ scan_inbound = true
 [verify]
 required_outputs = ["nvidia.json"]
 max_total_bytes = 1048576
+# Accepts a CUDA-only report and says so. Add "--require-wgsl" here to insist on CUDA and WebGPU both;
+# a local simulation then fails, as it has no GPU.
 verify_cmd = ["{python}", "integrations/colablab/nvidia.py", "--verify", "{out_dir}"]
 promote_to = ".refinery_out"

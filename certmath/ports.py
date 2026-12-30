@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from .emit import SWIFT as SWIFT_TARGET
 from .prove import GENERATED, HERE, add, build
 
 WEB = GENERATED.parent / "web"
@@ -66,7 +67,7 @@ kernel void digest_%(name)s(device atomic_uint* total [[buffer(0)]], constant ui
 }
 """
 
-# Explicitly test Metal fast math mode (macOS 15+ defaults to .relaxed on Apple silicon).
+# Test under MTLMathMode.fast, the mode that gives the compiler the most freedom, whatever the default is.
 METAL_HOST = """import Metal
 guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { exit(77) }
 let opts = MTLCompileOptions()
@@ -116,9 +117,9 @@ def _compiled(tmp: Path, file: str, text: str, *command: str) -> subprocess.Comp
     return _run(tmp / "run")
 
 
-def c(names, step, tmp):
+def _c_chunks(names, step, tmp) -> dict[str, list[str]]:
     binary = build(str(tmp))
-    out = ""
+    out = {}
     for name in names:
         run = _run(binary, name, 0, 16, step)
         if run.returncode != 0:
@@ -130,8 +131,12 @@ def c(names, step, tmp):
         chunks = [line.split()[2] for line in lines if line.startswith("digest ")]
         if len(chunks) != 16:
             raise RuntimeError(f"C reference returned {len(chunks)} chunks for {name}")
-        out += f"{name} {add(chunks)}\n"
+        out[name] = chunks
     return out
+
+
+def c(names, step, tmp):
+    return "".join(f"{name} {add(chunks)}\n" for name, chunks in _c_chunks(names, step, tmp).items())
 
 
 def rust(names, step, tmp):
@@ -152,7 +157,7 @@ def rust(names, step, tmp):
 def swift(names, step, tmp):
     if not shutil.which("swiftc"):
         return None
-    calls = "\n".join(f'print("{n}", digest(CertMath.{n}_bits, {step}))' for n in names)
+    calls = "\n".join(f'print("{n}", digest({SWIFT_TARGET.public_name(f"certmath_{n}_bits")}, {step}))' for n in names)
     return _output(_compiled(tmp, "main.swift", SWIFT % {"calls": calls},
                             "swiftc", "-O", GENERATED / "CertMath.swift", tmp / "main.swift", "-o", tmp / "run"))
 
@@ -161,7 +166,7 @@ def metal(names, step, tmp):
     if not (shutil.which("swiftc") and shutil.which("xcrun")):
         return None
     kernels = "".join(METAL_KERNEL % {"name": n} for n in names)
-    (tmp / "kernels.metal").write_text((GENERATED / "certmath.metal").read_text() + kernels)
+    (tmp / "kernels.metal").write_text((GENERATED / "certmath.metal").read_text() + "\nusing namespace metal;\n" + kernels)
     (tmp / "host.swift").write_text(METAL_HOST.replace("%%", "%"))
     done = _run("swiftc", "-O", tmp / "host.swift", "-o", tmp / "run")
     if done.returncode:
@@ -201,6 +206,12 @@ PORTS = {"c": c, "rust": rust, "swift": swift, "metal": metal, "wgsl": wgsl, "cu
 def run(port: str, names: list[str], step: int) -> str | None:
     with tempfile.TemporaryDirectory() as tmp:
         return PORTS[port](names, step, Path(tmp))
+
+
+def c_chunks(names: list[str], step: int) -> dict[str, list[str]]:
+    """The 16 chunk fingerprints of each function from the C port."""
+    with tempfile.TemporaryDirectory() as tmp:
+        return _c_chunks(names, step, Path(tmp))
 
 
 def digests(port: str, names: list[str], step: int) -> dict[str, str] | None:

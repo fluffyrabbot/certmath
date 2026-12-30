@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -16,14 +16,27 @@ dependencies = []
 prove = ["mpmath>=1.3"]
 dev = ["mpmath>=1.3", "pytest>=8"]
 
+[project.urls]
+Homepage = "https://github.com/fluffyrabbot/certmath"
+Repository = "https://github.com/fluffyrabbot/certmath"
+
 [project.scripts]
 certmath = "certmath.__main__:cli"
 
-[tool.setuptools.packages.find]
-include = ["certmath*"]
+# web/ and certs.json live at the top of the repository; a wheel carries them inside the package.
+[tool.setuptools]
+packages = ["certmath", "certmath._web", "certmath._data"]
+include-package-data = false
+
+[tool.setuptools.package-dir]
+"certmath" = "certmath"
+"certmath._web" = "web"
+"certmath._data" = "."
 
 [tool.setuptools.package-data]
-certmath = ["prove.c", "check.cu"]
+"certmath" = ["prove.c", "check.cu"]
+"certmath._web" = ["page.html", "certify.js", "certify.d.ts"]
+"certmath._data" = ["certs.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

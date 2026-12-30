@@ -27,19 +27,23 @@
 </style>
 <h1>Certify this GPU</h1>
 <p>Runs <span id="count"></span> integer-only binary32 math functions on your GPU through WebGPU and checks their
-  per-chunk 64-bit fingerprints against reference certificates, while measuring your GPU's native WGSL built-ins
-  against the <a href="https://www.w3.org/TR/WGSL/#floating-point-accuracy" rel="noopener">WGSL accuracy contract</a>
-  separately from full-range ULP distance and NaN/Inf anomalies.</p>
+  per-chunk 64-bit fingerprints against reference certificates. It also measures your GPU's native WGSL built-ins,
+  and judges those for which <a href="https://www.w3.org/TR/WGSL/#floating-point-accuracy" rel="noopener">WGSL states an
+  accuracy bound directly</a>.</p>
+<noscript><p class="bad">This page needs JavaScript and WebGPU to run anything on your GPU.</p></noscript>
 <div class="controls">
   <select id="mode" aria-label="Coverage mode">
-    <option value="quick">Quick check (2/16 ranges, 536M inputs/fn)</option>
-    <option value="exhaustive" selected>Exhaustive check (all 16/16 ranges, 4.29B inputs/fn)</option>
+    <option value="quick" selected>Quick check (4/16 ranges, 1.07B inputs/fn)</option>
+    <option value="exhaustive">Exhaustive check (all 16/16 ranges, 4.29B inputs/fn)</option>
   </select>
   <button id="go">Run check</button>
   <button id="stop" hidden>Stop</button>
   <button id="copy" hidden>Copy JSON</button>
   <button id="download" hidden>Download JSON</button>
 </div>
+<p class="quiet">Quick covers every input with <code>2^-31 &lt;= |x| &lt; 2^33</code>. Exhaustive does four times the work: it took
+  1 to 4 minutes on the laptop GPUs measured so far and can take far longer on a phone. Either one keeps the GPU fully
+  busy, so the display may stutter and a laptop will use its battery; Stop ends it at any time.</p>
 <div class="meta">
   <label>GPU model (optional; browsers often mask exact model):
     <input id="gpu-label" type="text" placeholder="e.g. Radeon 780M / M4 Pro / Adreno 750" size="30">
@@ -48,34 +52,43 @@
     <input id="driver-label" type="text" placeholder="e.g. Mesa 26.3 / macOS 26.7" size="24">
   </label>
 </div>
-<progress id="progress" value="0" max="1" hidden></progress>
+<progress id="progress" value="0" max="1" aria-label="Functions checked" hidden></progress>
 <p id="status" role="status" class="quiet"></p>
 <div class="scroll"><table>
   <thead><tr>
     <th>Function</th>
     <th>Reference fingerprint</th>
-    <th>Built-in (WGSL spec domain)</th>
-    <th>Built-in (full normal range)</th>
+    <th>Built-in, where it is judged</th>
+    <th>Built-in, all normal inputs</th>
   </tr></thead>
   <tbody id="rows"></tbody>
 </table></div>
 <p class="quiet">A matching reference fingerprint means all checked 1/16th chunks matched the certified reference
   (any single wrong output changes the fingerprint; two crafted errors could theoretically cancel in a commutative sum,
   so this is a fast regression check rather than cryptographic attestation). Built-in measurements are suppressed
-  whenever the reference check fails on that function. Lowest-binade subnormal flushes (<code>|y| &lt; 2^-125</code>)
-  are reported separately from finite ULP distance and unexpected <code>NaN</code>/<code>Inf</code> results.</p>
+  whenever the reference check fails on that function.</p>
+<p class="quiet">A built-in is judged only against a bound WGSL states for it directly, allowing for the rounding of the
+  reference, so a violation is a real one. Most others inherit their accuracy from an expression; they are measured and get
+  no verdict, and a large error or an infinity there can be allowed. <code>tanh</code> is checked for results that are plainly
+  unusable, which are called anomalies, not violations. An example is the first input found, not the worst.
+  Results below <code>2^-125</code> flushed to zero are allowed and counted apart from ULP distance.</p>
 <script id="data" type="application/json">/* data */</script>
 <script type="module">
 /* certify.js */
 
 const payload = JSON.parse(document.getElementById("data").textContent);
 const { library, functions, meta = {} } = payload;
-const QUICK_CHUNKS = [3, 4]; // [2^-31, 2^32): covers unit interval, trig [-pi, pi] mirror, and high-x tails (e.g. tanh(45))
+const QUICK_CHUNKS = [3, 4, 11, 12];   // [2^-31, 2^33) and (-2^33, -2^-31]
 const $ = (id) => document.getElementById(id);
 
 const fnNames = Object.keys(functions);
 $("count").textContent = fnNames.length;
 const cells = {};
+
+function describe(spec) {
+  if (spec.kind === "unjudged") return `not judged: ${spec.boundLabel}`;
+  return `${spec.kind === "anomaly" ? "anomaly check, no WGSL bound applied: " : ""}${spec.boundLabel} · ${spec.domainLabel}`;
+}
 
 function renderEmptyRows() {
   const tbody = $("rows");
@@ -96,7 +109,7 @@ function renderEmptyRows() {
       cFull.className = "quiet";
     } else {
       cSpec.innerHTML = `<span class="sub"></span>`;
-      cSpec.querySelector(".sub").textContent = `${spec.domainLabel} · ${spec.boundLabel}`;
+      cSpec.querySelector(".sub").textContent = describe(spec);
     }
     cells[name] = [cRef, cSpec, cFull];
   }
@@ -109,56 +122,56 @@ function fmtPct(n, d) {
   return pct < 0.01 ? "<0.01%" : `${pct.toFixed(pct < 1 ? 2 : 1)}%`;
 }
 
-function fmtWitness(w) {
-  if (!w) return "";
-  return `e.g. x=${w.xFloat} (0x${w.xHex}): got ${w.builtinFloat} (0x${w.builtinHex}), expected ${w.expectedFloat} (0x${w.expectedHex})`;
-}
+const count = (n) => n.toLocaleString("en");
 
-function renderSpecColumn(cell, name, got) {
-  const cfg = WGSL_BUILTINS[name];
-  const s = got.spec;
-  const parts = [];
-  let cls = "good";
-  if (s.nonfinite > 0) {
-    cls = "bad";
-    parts.push(`${s.nonfinite.toLocaleString("en")} unexpected NaN/Inf`);
-  }
-  if (s.wrongSign > 0) {
-    cls = "bad";
-    parts.push(`${s.wrongSign.toLocaleString("en")} wrong-sign`);
-  }
-  if (s.violations > s.nonfinite + s.wrongSign) {
-    cls = "bad";
-    parts.push(`${(s.violations - s.nonfinite - s.wrongSign).toLocaleString("en")} over bound`);
-  }
-  if (!parts.length) {
-    parts.push(s.differ === 0 ? "0 ULP (exact)" : `<= ${s.worst.toLocaleString("en")} ULP (${fmtPct(s.differ, s.compared)} differ)`);
-  } else if (s.worst > 0) {
-    parts.push(`finite max ${s.worst.toLocaleString("en")} ULP`);
-  }
-  cell.className = cls;
-  cell.textContent = parts.join("; ");
+function addWitness(cell, w) {
+  if (!w) return;
   const note = document.createElement("span");
   note.className = "sub";
-  const w = got.witnesses?.nonfinite || got.witnesses?.specViolation;
-  note.textContent = w ? fmtWitness(w) : `${cfg.domainLabel} · ${cfg.boundLabel}`;
+  note.textContent = w.reproduced
+    ? `first found: x = ${w.xFloat} (0x${w.xHex}) gives ${w.builtinFloat} (0x${w.builtinHex}), expected ${w.expectedFloat} (0x${w.expectedHex})`
+    : `first found at x = ${w.xFloat} (0x${w.xHex}), but not reproduced when evaluated by itself`;
   cell.appendChild(note);
+}
+
+function renderJudgedColumn(cell, name, got) {
+  const s = got.spec;
+  const failures = s.violations ?? s.anomalies;
+  if (s.kind === "unjudged") {
+    cell.className = "quiet";
+    cell.textContent = "measured (inherited/not spec-judged)";
+  } else if (failures > 0) {
+    cell.className = "bad";
+    const parts = [`${count(failures)} ${s.kind === "spec" ? "over the WGSL bound" : "anomalies"}`];
+    if (s.nonfinite > 0) parts.push(`${count(s.nonfinite)} of them NaN/Inf`);
+    cell.textContent = parts.join(", ");
+  } else {
+    // Only an explicit WGSL bound can earn a green verdict.
+    cell.className = s.kind === "spec" ? "good" : "";
+    cell.textContent = s.kind === "spec" ? "within the WGSL bound" : "no anomalies found";
+    if (s.differ > 0) cell.textContent += ` (at most ${count(s.worst)} ULP off)`;
+  }
+  const note = document.createElement("span");
+  note.className = "sub";
+  note.textContent = describe(WGSL_BUILTINS[name]);
+  cell.appendChild(note);
+  addWitness(cell, got.witnesses?.specViolation ?? got.witnesses?.anomaly);
 }
 
 function renderFullColumn(cell, got) {
   const parts = [];
+  cell.className = got.nonfinite > 0 ? "warn" : "";
   if (!got.differ) {
-    cell.className = "good";
-    cell.textContent = "identical";
+    cell.textContent = "identical to the reference";
     return;
   }
   parts.push(`${fmtPct(got.differ, got.compared)} differ`);
-  if (got.worst > 0) parts.push(`finite max ${got.worst.toLocaleString("en")} ULP`);
-  if (got.nonfinite > 0) parts.push(`${got.nonfinite.toLocaleString("en")} NaN/Inf`);
-  if (got.flushed > 0) parts.push(`${got.flushed.toLocaleString("en")} lowest-binade FTZ`);
-  if (got.wrongSign > 0) parts.push(`${got.wrongSign.toLocaleString("en")} wrong-sign`);
-  cell.className = got.nonfinite > 0 || got.wrongSign > 0 ? "warn" : "";
+  if (got.worst > 0) parts.push(`finite max ${count(got.worst)} ULP`);
+  if (got.nonfinite > 0) parts.push(`${count(got.nonfinite)} NaN/Inf`);
+  if (got.flushed > 0) parts.push(`${count(got.flushed)} lowest-binade FTZ`);
+  if (got.wrongSign > 0) parts.push(`${count(got.wrongSign)} wrong-sign`);
   cell.textContent = parts.join("; ");
+  addWitness(cell, got.witnesses?.nonfinite);
 }
 
 let activeController = null;
@@ -195,6 +208,7 @@ async function check() {
     schema: "certmath.certify.report.v1",
     timestamp: new Date().toISOString(),
     mode,
+    step: 1,
     chunksChecked: activeChunks,
     expectedFunctions: fnNames.length,
     librarySha256: meta.librarySha256 ?? null,
@@ -212,27 +226,32 @@ async function check() {
 
   let device = null;
   try {
-    const adapter = await navigator.gpu?.requestAdapter();
-    if (!adapter) throw new Error("This browser has no WebGPU, or has it turned off.");
+    if (!window.isSecureContext) {
+      throw new Error("Browsers offer WebGPU only to secure pages. Open this page over https://, from localhost, or as a local file.");
+    }
+    if (!navigator.gpu) throw new Error("This browser has no WebGPU, or has it turned off.");
+    const adapter = await navigator.gpu.requestAdapter();
+    if (!adapter) throw new Error("This browser has WebGPU but found no usable GPU (it may be blocklisted or disabled).");
     const info = adapter.info ?? {};
     report.adapter = {
       vendor: info.vendor || null,
       architecture: info.architecture || null,
       device: info.device || null,
       description: info.description || null,
-      isFallbackAdapter: Boolean(adapter.isFallbackAdapter),
+      isFallbackAdapter: Boolean(adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter ?? false),
     };
     device = await adapter.requestDevice();
     let deviceLostReason = null;
     const lost = device.lost.then((why) => {
       deviceLostReason = why.message || why.reason || "device lost";
+      controller.abort();
       throw new Error(`GPU device lost: ${deviceLostReason}`);
     });
     lost.catch(() => {});
 
     let refMismatches = 0;
     let fnErrors = 0;
-    let specBugs = 0;
+    let builtinsFailing = 0;
 
     for (let i = 0; i < fnNames.length; i++) {
       if (controller.signal.aborted) {
@@ -259,11 +278,7 @@ async function check() {
             onProgress,
           }),
         ]);
-        const badChunks = [];
-        for (let k = 0; k < activeChunks.length; k++) {
-          const chunkIdx = activeChunks[k];
-          if (got.chunks[k] !== want.chunks[chunkIdx]) badChunks.push(chunkIdx);
-        }
+        const badChunks = activeChunks.filter((chunk, k) => got.chunks[k] !== want.chunks[chunk]);
         const digestOk = activeChunks.length < 16 || got.digest === want.digest;
         const matched = badChunks.length === 0 && digestOk;
 
@@ -271,9 +286,9 @@ async function check() {
           cRef.className = "good";
           cRef.textContent = `${activeChunks.length}/${activeChunks.length} chunks matched (${got.seconds.toFixed(1)} s)`;
           if (builtinSpec) {
-            renderSpecColumn(cSpec, name, got);
+            renderJudgedColumn(cSpec, name, got);
             renderFullColumn(cFull, got);
-            if (got.spec.violations > 0) specBugs++;
+            if ((got.spec.violations ?? got.spec.anomalies) > 0) builtinsFailing++;
           }
         } else {
           refMismatches++;
@@ -290,10 +305,25 @@ async function check() {
           status: matched ? "matched" : "mismatch",
           referenceMatched: matched,
           mismatchedChunks: badChunks,
-          ...got,
+          digest: got.digest,
+          chunks: got.chunks,
+          seconds: got.seconds,
+          // The comparison is against the reference, so it means nothing where the reference went wrong.
+          builtin: builtinSpec && matched ? {
+            expr: builtinSpec.expr,
+            compared: got.compared,
+            differ: got.differ,
+            worst: got.worst,
+            nonfinite: got.nonfinite,
+            flushed: got.flushed,
+            wrongSign: got.wrongSign,
+            spec: got.spec,
+            witnesses: got.witnesses,
+          } : null,
+          builtinStatus: !builtinSpec ? "no_wgsl_builtin" : matched ? "measured" : "suppressed_reference_mismatch",
         };
       } catch (err) {
-        if (err?.name === "AbortError" || controller.signal.aborted) {
+        if (!deviceLostReason && (err?.name === "AbortError" || controller.signal.aborted)) {
           cRef.className = "quiet";
           cRef.textContent = "cancelled";
           report.status = "cancelled";
@@ -331,8 +361,8 @@ async function check() {
     } else if (refMismatches || fnErrors) {
       $("status").textContent = `${refMismatches} fingerprint mismatches and ${fnErrors} errors across ${checkedCount}/${fnNames.length} functions${label ? ` on ${label}` : ""}.`;
     } else {
-      const modeText = mode === "quick" ? `All ${activeChunks.length}/16 sampled reference fingerprints matched` : "All 16/16 reference fingerprints matched for all 40 functions";
-      $("status").textContent = `${modeText}${label ? ` on ${label}` : ""}${specBugs ? ` (${specBugs} built-in spec/NaN anomalies detected)` : ""}.`;
+      const modeText = mode === "quick" ? `All ${activeChunks.length}/16 sampled reference fingerprints matched` : `All 16/16 reference fingerprints matched for all ${fnNames.length} functions`;
+      $("status").textContent = `${modeText}${label ? ` on ${label}` : ""}${builtinsFailing ? ` (${builtinsFailing} built-in${builtinsFailing > 1 ? "s" : ""} with violations or anomalies)` : ""}.`;
     }
     setReport(report);
   } catch (error) {

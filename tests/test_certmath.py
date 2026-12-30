@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import decimal
 from functools import cache
+import importlib.util
 import json
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -16,9 +19,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from certmath import ports  # noqa: E402
+from certmath import __main__ as cli, ports  # noqa: E402
 from certmath.__main__ import GENERATED, certificates, is_valid_cert, outputs, prover_hash, short  # noqa: E402
-from certmath.emit import C, TARGETS, render_code_only  # noqa: E402
+from certmath.emit import C, SWIFT, render_code_only  # noqa: E402
 from certmath.functions import FUNCTIONS  # noqa: E402
 from certmath.ir import U32, Table, const, evaluate, function, lookup, select  # noqa: E402
 from certmath.prove import exact, validate_step_and_threads  # noqa: E402
@@ -31,6 +34,21 @@ NAN, INF, NEG = 0x7FC00000, 0x7F800000, 0x80000000
 
 def bits(x: float) -> int:
     return struct.unpack("<I", struct.pack("<f", x))[0]
+
+
+def run_cli(*args, cwd=ROOT, **kwargs):
+    return subprocess.run([sys.executable, "-m", "certmath", *map(str, args)], cwd=cwd, capture_output=True, text=True, **kwargs)
+
+
+def deno(*args):
+    """Output of a Deno script that needs WebGPU and exits with 77 without it."""
+    if not shutil.which("deno"):
+        pytest.skip("no deno")
+    run = subprocess.run(["deno", *map(str, args)], cwd=ROOT, capture_output=True, text=True)
+    if run.returncode == 77:
+        pytest.skip("no WebGPU adapter")
+    assert run.returncode == 0, run.stderr
+    return run.stdout
 
 
 @cache
@@ -51,28 +69,31 @@ def test_every_function_is_proven_as_it_stands():
         assert ports.add(cert["chunks"]) == cert["digest"]
 
 
+def check_device_report(data: dict, certs: dict) -> None:
+    """An exhaustive report, from the job on NVIDIA or exported by certify.html, that agrees with every certificate."""
+    assert data["step"] == 1
+    assert data.get("chunksChecked", list(range(16))) == list(range(16))
+    assert data.get("status", "completed") == "completed"
+    adapter = data.get("adapter")
+    assert not (isinstance(adapter, dict) and (adapter.get("fallback") or adapter.get("isFallbackAdapter"))), "software"
+    groups = {key: data[key] for key in ("functions", "cuda", "wgsl") if key in data}
+    assert groups
+    for label, entries in groups.items():
+        assert set(entries) == set(NAMES), label
+        for name in NAMES:
+            assert entries[name]["digest"] == certs[name]["digest"], (label, name)
+            assert entries[name]["chunks"] == certs[name]["chunks"], (label, name)
+
+
 def test_committed_device_evidence_matches_certificates():
     certs = certificates()
     assert set(certs) == set(NAMES)
     ev_files = sorted((ROOT / "evidence" / "devices").glob("*.json"))
-    assert len(ev_files) == 5
+    assert len(ev_files) >= 5
     for ev_file in ev_files:
         raw = ev_file.read_text()
-        assert "/Users/" not in raw and "@gmail.com" not in raw
-        data = json.loads(raw)
-        assert data["step"] == 1
-        groups = []
-        if "functions" in data:
-            groups.append(("functions", data["functions"]))
-        for key in ("cuda", "wgsl"):
-            if key in data:
-                groups.append((key, data[key]))
-        assert groups, ev_file.name
-        for label, fn_map in groups:
-            assert set(fn_map) == set(NAMES), (ev_file.name, label)
-            for name in NAMES:
-                assert fn_map[name]["digest"] == certs[name]["digest"], (ev_file.name, label, name)
-                assert fn_map[name]["chunks"] == certs[name]["chunks"], (ev_file.name, label, name)
+        assert "/Users/" not in raw and "@gmail.com" not in raw, ev_file.name
+        check_device_report(json.loads(raw), certs)
 
 
 @pytest.mark.parametrize("port", [p for p in ports.PORTS if p != "c"])
@@ -92,20 +113,39 @@ def test_nvidia_job_refuses_unproven_code_and_wrong_answers(tmp_path):
 
     proven = {name: {"digest": cert["digest"], "chunks": cert["chunks"]}
               for name, cert in certificates().items()}
-    result = {"gpu": "test", "step": 1, "cuda": proven}
+    spec = importlib.util.spec_from_file_location("nvidia", nvidia_py)
+    nvidia = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(nvidia)
+    result = {"mode": "cuda", "gpu": "test", "step": 1, "sources": nvidia.source_hashes(), "cuda": proven}
+
+    def verdict(payload, **kwargs):
+        return nvidia.verify(payload, **kwargs)
+
     (tmp_path / "nvidia.json").write_text(json.dumps(result))
     assert job(ROOT, "--verify", tmp_path).returncode == 0
+    assert job(ROOT, "--verify", tmp_path, "--require-wgsl").returncode == 1
+    dual = result | {"mode": "cuda+webgpu", "wgsl": proven}
+    assert verdict(dual, require_wgsl=True) == 0
     bad_chunks = list(proven["exp"]["chunks"])
     bad_chunks[0] = "0" * 16
     for broken_payload in (
         result | {"cuda": {**proven, "exp": {"digest": "0" * 16, "chunks": proven["exp"]["chunks"]}}},
         result | {"cuda": {**proven, "exp": {"digest": proven["exp"]["digest"], "chunks": bad_chunks}}},
         result | {"cuda": {k: v for k, v in proven.items() if k != "cos"}},
-        {"gpu": "test", "step": 1},
-        {"gpu": "test", "step": 4096, "cuda": proven},
+        {k: v for k, v in result.items() if k != "cuda"},
+        result | {"step": 4096},
+        result | {"mode": "cuda+webgpu"},
+        dual | {"mode": "cuda"},
+        {k: v for k, v in result.items() if k != "sources"},
+        result | {"sources": result["sources"] | {"generated/certmath.h": "0" * 64}},
     ):
-        (tmp_path / "nvidia.json").write_text(json.dumps(broken_payload))
-        assert job(ROOT, "--verify", tmp_path).returncode == 1
+        assert verdict(broken_payload) == 1
+    nvidia.ports.run, run = (lambda *_: None), nvidia.ports.run
+    try:
+        with pytest.raises(RuntimeError, match="lacks the toolchain"):
+            nvidia.check("cuda", 1)
+    finally:
+        nvidia.ports.run = run
 
     copy = tmp_path / "repo"
     shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns("__pycache__", ".git", ".venv", "target", ".build"))
@@ -190,50 +230,139 @@ def test_certificate_validation_and_cli_fail_closed(tmp_path):
         cert | {"prover": "0" * 64},
         cert | {"targets": {**cert["targets"], "certmath.wgsl": "0" * 64}},
         cert | {"settled_exactly": -1},
+        cert | {"settled_exactly": (1 << 32) + 1},
+        cert | {"settled_exactly": True},
+        cert | {"settled_exactly": 0.0},
+        cert | {"wrong": False},
+        cert | {"wrong": 0.0},
+        cert | {"inputs": float(1 << 32)},
     ):
         assert not is_valid_cert(fn, mutated, psha)
 
-    for bad_step, bad_threads in ((0, 8), (3, 8), (1, 0), (1, -1), (1, 17)):
+    for bad_step, bad_threads in ((0, 8), (3, 8), (1, 0), (1, -1), (1, 17), (True, 8), (1, True), (1.0, 8), (1, 8.0)):
         with pytest.raises(ValueError):
             validate_step_and_threads(bad_step, bad_threads)
 
-    bad_name = subprocess.run([sys.executable, "-m", "certmath", "prove", "not_a_fn"],
-                              cwd=ROOT, capture_output=True, text=True)
-    assert bad_name.returncode == 2
-    bad_thr = subprocess.run([sys.executable, "-m", "certmath", "prove", "exp", "--threads", "-1"],
-                             cwd=ROOT, capture_output=True, text=True)
-    assert bad_thr.returncode == 2
-
-    # Subset CLI generates minimal standalone file (< 6 KB for exp in WGSL)
-    sub_out = tmp_path / "exp_only.wgsl"
-    sub_run = subprocess.run([sys.executable, "-m", "certmath", "subset", "wgsl", "exp", "--out", str(sub_out)],
-                             cwd=ROOT, capture_output=True, text=True)
-    assert sub_run.returncode == 0
-    sub_text = sub_out.read_text()
-    assert "fn certmath_exp_bits(" in sub_text and "certmath_bessel_j0_bits" not in sub_text
-    assert len(sub_text) < 6000
+    assert run_cli("prove", "not_a_fn").returncode == 2
+    assert run_cli("prove", "exp", "--threads", "-1").returncode == 2
 
     code_only = render_code_only(C, [fn])
     assert "Generated by" not in code_only and "SPDX-License-Identifier" not in code_only
 
 
-def test_internal_helpers_are_private_in_rust_and_swift():
-    rust_src = (GENERATED / "certmath.rs").read_text()
-    swift_src = (GENERATED / "CertMath.swift").read_text()
-    for helper in ("certmath_round", "certmath_divide", "certmath_inverse_root", "certmath_pow2",
-                   "certmath_log2_fraction", "certmath_quadrant", "certmath_half_turns",
-                   "certmath_arctan", "certmath_arcsine", "certmath_scaled_erfc", "certmath_inverse_erfc"):
-        assert f"pub fn {helper}(" not in rust_src, helper
-        assert f"public static func {helper}(" not in swift_src, helper
-    for name in NAMES:
-        assert f"pub fn {name}_bits(" in rust_src
-        assert f"public static func {name}_bits(" in swift_src
+def test_certs_file_is_rejected_as_a_whole_if_it_is_not_what_it_says(tmp_path):
+    text = (ROOT / "certs.json").read_text()
+    raw, environments = cli.read_certs(text)
+    assert set(raw) == set(NAMES)
+    assert all({"platform", "arch", "compiler", "python", "mpmath"} == set(e) for e in environments.values())
+    assert all(cert["environment"] in environments for cert in raw.values())
+    data = json.loads(text)
+    meta = data["_meta"]
+    for broken in (
+        text.replace('"exp2": {', '"exp": {', 1),                                   # a duplicate key
+        json.dumps(data | {"exp3": data["exp"]}),
+        json.dumps({k: v for k, v in data.items() if k != "_meta"}),
+        json.dumps(data | {"_meta": meta | {"schema": "certmath.certs.v2"}}),
+        json.dumps(data | {"_meta": meta | {"fingerprint": "other"}}),
+        json.dumps(data | {"_meta": meta | {"extra": 1}}),
+        "[]", "", "{",
+    ):
+        with pytest.raises(cli.CertsError):
+            cli.read_certs(broken)
+        (tmp_path / "certs.json").write_text(broken)
+        refused = run_cli("check", "--out-dir", tmp_path)
+        assert refused.returncode == 1 and "certs.json" in refused.stdout and "run prove:" in refused.stdout
+
+
+def test_check_is_silent_when_all_is_well_and_files_are_world_readable(tmp_path):
+    done = run_cli("check")
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+    assert run_cli("generate", "--out-dir", tmp_path).returncode == 0
+    assert run_cli("check", "--out-dir", tmp_path).returncode == 0
+    if sys.platform != "win32":
+        written = [p for p in tmp_path.rglob("*") if p.is_file()]
+        assert {p.stat().st_mode & 0o777 for p in [*written, ROOT / "certs.json"]} == {0o644}
+
+
+def test_prover_hash_and_check_do_not_depend_on_line_endings(tmp_path, monkeypatch):
+    want = prover_hash()
+    for name in ("prove.c", "prove.py"):
+        text = (ROOT / "certmath" / name).read_bytes()
+        assert b"\r\n" not in text
+        (tmp_path / name).write_bytes(text.replace(b"\n", b"\r\n"))
+    monkeypatch.setattr(cli, "HERE", tmp_path)
+    assert prover_hash() == want
+    (tmp_path / "prove.c").write_bytes(b"changed")
+    assert prover_hash() != want
+
+
+def test_subset_names_each_function_once_and_c_subsets_meet_in_one_file(tmp_path):
+    out = tmp_path / "exp_only.wgsl"
+    assert run_cli("subset", "wgsl", "exp", "--out", out).returncode == 0
+    text = out.read_text()
+    assert "fn certmath_exp_bits(" in text and "certmath_bessel_j0_bits" not in text
+    assert len(text) < 6000
+    assert run_cli("subset", "wgsl", "exp", "exp").stdout == text
+    assert text.count("fn certmath_exp(") == 1
+
+    guards = {}
+    for file, names in {"a.h": ["exp", "exp"], "b.h": ["tanh", "exp"], "c.h": ["sinpi"]}.items():
+        header = run_cli("subset", "c", *names).stdout
+        (tmp_path / file).write_text(header)
+        guards[file] = re.search(r"#ifndef (CERTMATH_SUBSET_[0-9a-f]{8}_H)\n#define \1\n", header)[1]
+    assert len(set(guards.values())) == 3
+    for order in (["a.h", "b.h", "c.h"], ["certmath.h", "a.h", "c.h", "b.h"], ["b.h", "a.h", "b.h", "certmath.h"]):
+        (tmp_path / "t.c").write_text("".join(f'#include "{h}"\n' for h in order)
+                                      + "uint32_t f(uint32_t x) { return certmath_exp_bits(x) ^ certmath_tanh_bits(x); }\n")
+        for compiler in (["cc", "-std=c99", "-pedantic-errors"], ["c++", "-x", "c++", "-std=c++11"]):
+            subprocess.run([*compiler, "-Wall", "-Werror", "-fsyntax-only", "-I", tmp_path, "-I", GENERATED,
+                            tmp_path / "t.c"], check=True)
+
+
+def test_an_installed_copy_knows_what_it_can_do(tmp_path):
+    shutil.copytree(ROOT / "certmath", tmp_path / "certmath", ignore=shutil.ignore_patterns("__pycache__"))
+    subset = run_cli("subset", "wgsl", "exp", cwd=tmp_path)
+    assert subset.returncode == 0 and "fn certmath_exp_bits(" in subset.stdout
+    for command in ("generate", "prove"):
+        refused = run_cli(command, cwd=tmp_path)
+        assert refused.returncode == 2 and "--out-dir" in refused.stderr and "Traceback" not in refused.stderr
+
+
+def test_recipes_do_not_touch_or_depend_on_the_callers_decimal_context():
+    probe = ("import decimal, hashlib; c = decimal.getcontext(); c.prec = 5; c.rounding = decimal.ROUND_UP\n"
+             "from certmath.emit import C, render; from certmath.functions import FUNCTIONS\n"
+             "assert decimal.getcontext() is c and c.prec == 5 and c.rounding == decimal.ROUND_UP\n"
+             "print(render(C, FUNCTIONS), end='')")
+    done = subprocess.run([sys.executable, "-c", probe], cwd=ROOT, capture_output=True, text=True, check=True)
+    assert done.stdout == (GENERATED / "certmath.h").read_text()
+    assert decimal.getcontext().prec != 100
+
+
+def test_only_the_40_functions_look_public():
+    public = {f"certmath_{n}" for n in NAMES} | {f"certmath_{n}_bits" for n in NAMES}
+    for file, declaration in (("certmath.h", r"CERTMATH_INTERNAL_FN \w+ (\w+)\("),
+                              ("certmath.metal", r"^inline \w+ (\w+)\("),
+                              ("certmath.wgsl", r"^fn (\w+)\(")):
+        names = re.findall(declaration, (GENERATED / file).read_text(), re.M)
+        assert len(names) == len(set(names)), file
+        assert {n for n in names if not n.startswith("certmath_internal_")} == public, file
+    rust = (GENERATED / "certmath.rs").read_text()
+    assert set(re.findall(r"pub fn (\w+)\(", rust)) == {n for name in NAMES for n in (name, f"{name}_bits")}
+    assert not re.search(r"\bfn certmath_(?!internal_)", rust)
+    assert len(re.findall(r"^/// .*\n#\[inline\]\npub fn ", rust, re.M)) == 80
+    swift = (GENERATED / "CertMath.swift").read_text()
+    bits_names = {SWIFT.public_name(f"certmath_{n}_bits") for n in NAMES}
+    assert {"expBits", "srgbEncodeBits", "lambertW0Bits", "besselJ0Bits"} <= bits_names
+    assert set(re.findall(r"public func (\w+)\(", swift)) == bits_names | {n.removesuffix("Bits") for n in bits_names}
+    assert "enum CertMath" not in swift
+    metal = (GENERATED / "certmath.metal").read_text()
+    assert "using namespace" not in metal and not re.search(r"(?<!metal::)\b(clz|mulhi)\(", metal)
 
 
 def test_c_header_strict_c99_and_macro_hygiene(tmp_path):
     check_c = (
         '#include "certmath.h"\n'
-        '#if defined(CERTMATH_FN) || defined(CERTMATH_TABLE) || defined(CERTMATH_CLZ)\n'
+        '#if defined(CERTMATH_INTERNAL_FN) || defined(CERTMATH_INTERNAL_TABLE) || defined(CERTMATH_INTERNAL_CLZ)\n'
         '#error "internal macros leaked from certmath.h"\n'
         '#endif\n'
         'uint32_t smoke(uint32_t x) { return certmath_exp_bits(x); }\n'
@@ -264,30 +393,175 @@ def test_exact_oracle_matches_ir_across_families():
         assert exact(name, x) == evaluate(BY_NAME[name], x), (name, hex(x))
 
 
-def test_browser_certify_js_quick_chunks_and_html_script():
+def test_exact_settles_rational_points_and_domain_ends_and_refuses_the_rest():
+    pytest.importorskip("mpmath")
+    one = bits(1.0)
+    for name, x, want in (
+        ("exp2", one, bits(2.0)), ("exp2", bits(-1.0), bits(0.5)), ("exp2", bits(-149.0), 1),
+        ("exp2", bits(-150.0), 0), ("exp2", bits(127.0), 0x7F000000), ("exp2", bits(128.0), INF),
+        ("exp2", 0xFF7FFFFF, 0), ("exp10", bits(38.0), bits(1e38)), ("exp10", bits(39.0), INF),
+        ("exp10", bits(-46.0), 0), ("log", 0, INF | NEG), ("log1p", bits(-1.0), INF | NEG), ("log10", bits(1000.0), bits(3.0)),
+        ("atanh", bits(-1.0), INF | NEG), ("erfinv", one, INF), ("ndtri", 0, INF | NEG), ("ndtri", one, INF),
+        ("rsqrt", NEG, INF | NEG), ("sqrt", NEG, NEG), ("lgamma", bits(-3.0), INF), ("digamma", bits(-3.0), NAN),
+        ("digamma", 0, INF | NEG), ("digamma", NEG, INF), ("asin", one, 0x3FC90FDB), ("acos", bits(-1.0), 0x40490FDB),
+        ("atan", 0x7F7FFFFF, 0x3FC90FDB), ("lgamma", 0x3D80F53B, 0x402ED84D), ("exp", 0x30000000, one),
+    ):
+        assert exact(name, x) == want == evaluate(BY_NAME[name], x), (name, hex(x))
+    for name, x in (("exp", INF), ("exp", NAN), ("log", bits(-1.0)), ("acosh", bits(0.5)), ("asin", bits(1.5)),
+                    ("ndtri", bits(-0.5)), ("lambert_w0", 0xBEBC5AB2), ("exp", True), ("exp", -1), ("exp", 1 << 32)):
+        with pytest.raises(ValueError):
+            exact(name, x)
+
+
+def test_conformance_vectors_are_current_and_the_oracle_agrees():
+    pytest.importorskip("mpmath")
+    spec = importlib.util.spec_from_file_location("vectors", ROOT / "scripts" / "conformance_vectors.py")
+    vectors = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(vectors)
+    text = vectors.PATH.read_text()
+    assert text == vectors.render(), "run python3 scripts/conformance_vectors.py"
+    assert 20_000 < len(text) < 50_000
+    data = json.loads(text)
+    assert data["schema"] == "certmath.conformance.v1" and list(data["vectors"]) == NAMES
+    settled = 0
+    for name, line in data["vectors"].items():
+        for pair in line.split():
+            x, y = (int(v, 16) for v in pair.split(":"))
+            try:
+                assert exact(name, x) == y, (name, hex(x))
+                settled += 1
+            except ValueError:                   # infinite, NaN or outside the domain
+                assert x & 0x7FFFFFFF >= INF or y == NAN, (name, hex(x))
+    assert settled > 1000
+
+
+def test_command_line_numbers_are_plain_digits(tmp_path):
+    (tmp_path / "run").mkdir()
+    binary = ports.build(str(tmp_path / "run"))
+    harness = tmp_path / "check"
+    subprocess.run(["c++", "-O1", "-std=c++17", "-x", "c++", "-I", GENERATED, ROOT / "certmath" / "check.cu", "-o", harness],
+                   check=True)
+    for bad in ("", " 16384", "+16384", "-1", "16384 ", "16384x", "0x4000", "4294983680"):
+        assert subprocess.run([binary, "exp", "0", "1", bad], capture_output=True).returncode == 2, bad
+        assert subprocess.run([harness, bad, "exp"], capture_output=True).returncode == 2, bad
+    assert subprocess.run([binary, "exp", "0", "1", "16384"], capture_output=True).returncode == 0
+    assert subprocess.run([harness, "16384", "exp"], capture_output=True).returncode == 0
+
+
+def test_markdown_tables_have_the_same_cells_in_every_row():
+    seen = 0
+    for path in (ROOT / "SPECIFICATION.md", ROOT / "README.md", ROOT / "evidence" / "README.md"):
+        table = []
+        for line in [*path.read_text().splitlines(), ""]:
+            if line.startswith("|"):
+                table.append(line)
+                continue
+            if table:
+                # GitHub splits at every pipe without a backslash, inside code and math too.
+                cells = [len(re.findall(r"(?<!\\)\|", row)) for row in table]
+                assert set(cells) == {cells[0]}, (path.name, table[cells.index(next(c for c in cells if c != cells[0]))])
+                assert re.fullmatch(r"\|(\s*:?-+:?\s*\|)+", table[1]), (path.name, table[1])
+                seen += len(table) - 2
+            table = []
+    assert seen > 40
+
+
+def test_npm_entry_points():
     if not shutil.which("deno"):
         pytest.skip("no deno")
-    html = (GENERATED / "certify.html").read_text()
-    assert 'type="module"' in html
-    assert "suppressed (reference check failed)" in html
-    assert "All 16/16 reference fingerprints matched" in html
-    probe = (
-        'import { certify, WGSL_BUILTINS } from "./web/certify.js";'
-        'const a = await navigator.gpu?.requestAdapter();'
-        'if (!a) Deno.exit(77);'
-        'const d = await a.requestDevice();'
-        'const lib = await Deno.readTextFile("./generated/certmath.wgsl");'
-        'const r = await certify(d, lib, "sin", { builtin: WGSL_BUILTINS.sin, chunks: [3], stride: 1024 });'
-        'd.destroy();'
-        'console.log(JSON.stringify({ chunks: r.chunksChecked, specViolations: r.spec.violations, specWorst: r.spec.worst }));'
-    )
-    run = subprocess.run(["deno", "eval", "--unstable-webgpu", probe], cwd=ROOT, capture_output=True, text=True)
-    if run.returncode == 77:
-        pytest.skip("no WebGPU adapter")
-    assert run.returncode == 0, run.stderr
-    parsed = json.loads(run.stdout.strip())
-    assert parsed["chunks"] == [3]
-    assert parsed["specViolations"] == 0
+    probe = ('import { wgsl, certify, WGSL_BUILTINS } from "./generated/index.js";'
+             'import { certify as direct } from "./web/certify.js";'
+             'if (certify !== direct || typeof certify !== "function" || !WGSL_BUILTINS.exp) throw new Error("exports");'
+             'if (wgsl !== await (await import("node:fs/promises")).readFile("./generated/certmath.wgsl", "utf8")) throw new Error("wgsl");')
+    runners = [["deno", "eval", probe]] + ([["bun", "-e", probe]] if shutil.which("bun") else [])
+    for runner in runners:
+        subprocess.run(runner, cwd=ROOT, check=True, capture_output=True, text=True)
+    package = json.loads((ROOT / "package.json").read_text())
+    named = [package["main"], package["types"]]
+    for target in package["exports"].values():
+        named += target.values() if isinstance(target, dict) else [target]
+    for path in named:
+        assert (ROOT / path).is_file() and path.removeprefix("./") in package["files"], path
+
+
+def test_certify_js_rejects_bad_ranges():
+    probe = """
+      import { certify } from "./web/certify.js";
+      const bad = [{ stride: 0 }, { stride: 3 }, { stride: "1024" }, { stride: 2 ** 32 }, { stride: NaN }, { stride: 1.5 },
+        { chunks: [] }, { chunks: [3, 3] }, { chunks: [16] }, { chunks: ["3"] }, { chunks: [, 3] }, { chunks: "3" }];
+      for (const options of bad) {
+        const error = await certify(null, "", "exp", options).then(() => null, (e) => e);
+        if (!(error instanceof RangeError)) throw new Error(JSON.stringify(options) + " " + error);
+      }"""
+    deno("eval", probe)
+
+
+def test_certify_js_judges_builtins_without_false_violations():
+    """On a conforming GPU no violation is reported, and nothing WGSL leaves open is judged at all. Apple's
+    Metal tanh, which returns NaN and 0 where 1 is right, is caught, with a witness that replays."""
+    probe = """
+      import { certify, WGSL_BUILTINS } from "./web/certify.js";
+      const adapter = await navigator.gpu?.requestAdapter();
+      if (!adapter) Deno.exit(77);
+      const device = await adapter.requestDevice();
+      const library = await Deno.readTextFile("./generated/certmath.wgsl");
+      const out = { vendor: adapter.info?.description ?? "" };
+      for (const name of ["acosh", "cosh", "sin", "atan", "exp", "log", "rsqrt", "tanh"]) {
+        const range = name === "tanh" ? { chunks: [4] } : { chunks: [3, 4, 11, 12], stride: 16 };
+        out[name] = await certify(device, library, name, { builtin: WGSL_BUILTINS[name], ...range });
+      }
+      device.destroy();
+      console.log(JSON.stringify(out));
+      Deno.exit(0);"""
+    got = json.loads(deno("eval", "--unstable-webgpu", probe))
+    for name in ("acosh", "cosh"):
+        spec = got[name]["spec"]
+        assert spec["kind"] == "unjudged" and spec["violations"] is None and spec["anomalies"] is None, name
+        assert "specViolation" not in (got[name]["witnesses"] or {}), name
+    for name in ("sin", "atan", "exp", "log", "rsqrt"):
+        spec = got[name]["spec"]
+        assert spec["kind"] == "spec" and spec["compared"] > 0 and spec["violations"] == 0, (name, got[name])
+    tanh = got["tanh"]
+    assert tanh["chunks"] == [certificates()["tanh"]["chunks"][4]]
+    assert tanh["spec"]["kind"] == "anomaly" and tanh["spec"]["violations"] is None
+    if "Apple M4" in got["vendor"]:
+        assert tanh["spec"]["anomalies"] > 0
+        witnesses = tanh["witnesses"]
+        for category in ("nonfinite", "anomaly"):
+            assert witnesses[category]["category"] == category
+            assert witnesses[category]["reproduced"] and witnesses[category]["selection"] == "first found"
+        assert witnesses["nonfinite"]["xHex"] == "42317218" and witnesses["nonfinite"]["builtinFloat"] == "NaN"
+        assert abs(witnesses["anomaly"]["builtinFloat"] - witnesses["anomaly"]["expectedFloat"]) > 1e-3
+
+
+def test_browser_page_report(tmp_path):
+    page = (GENERATED / "certify.html").read_text()
+    assert '<option value="quick" selected>' in page and "<noscript>" in page and "all 40 functions" not in page
+    assert page.count("</script>") == 2
+    result = json.loads(deno("run", "--no-check", "--unstable-webgpu", "--allow-read", f"--allow-write={tmp_path}",
+                             ROOT / "tests" / "run_page.js", GENERATED / "certify.html", tmp_path, "quick", "cosh",
+                             "cosh", "tanh", "gelu"))
+    report, rows = result["report"], result["rows"]
+    assert report["step"] == 1 and report["chunksChecked"] == [3, 4, 11, 12]
+    assert report["status"] == "completed_with_failures" and report["adapter"]["isFallbackAdapter"] is False
+    # The reference "failed" on cosh, so its comparison must not get out under any name.
+    cosh = report["functions"]["cosh"]
+    assert cosh["referenceMatched"] is False and cosh["mismatchedChunks"] == [3, 4, 11, 12]
+    assert cosh["builtin"] is None and cosh["builtinStatus"] == "suppressed_reference_mismatch"
+    assert set(cosh) == {"status", "referenceMatched", "mismatchedChunks", "digest", "chunks", "seconds", "builtin", "builtinStatus"}
+    assert "suppressed" in rows["cosh"][1]["text"]
+    tanh = report["functions"]["tanh"]
+    assert tanh["referenceMatched"] and tanh["builtinStatus"] == "measured" and tanh["builtin"]["spec"]["kind"] == "anomaly"
+    assert rows["tanh"][1]["className"] != "good"
+    assert report["functions"]["gelu"]["builtin"] is None and report["functions"]["gelu"]["builtinStatus"] == "no_wgsl_builtin"
+
+    # The same report from an exhaustive run is evidence as it is; this one is not.
+    certs = certificates()
+    with pytest.raises(AssertionError):
+        check_device_report(report, certs)
+    full = report | {"mode": "exhaustive", "status": "completed", "chunksChecked": list(range(16)), "functions": {
+        name: tanh | {"digest": certs[name]["digest"], "chunks": certs[name]["chunks"]} for name in NAMES}}
+    check_device_report(full, certs)
 
 
 def test_symmetry_and_special_values():

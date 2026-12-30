@@ -3,9 +3,32 @@
   "version": "0.1.0",
   "description": "Forty bit-identical, integer-only binary32 math functions for WGSL / WebGPU plus a WebGPU accuracy diagnostic",
   "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fluffyrabbot/certmath.git"
+  },
+  "homepage": "https://github.com/fluffyrabbot/certmath",
+  "keywords": [
+    "webgpu",
+    "wgsl",
+    "math",
+    "ieee754",
+    "deterministic",
+    "correctly-rounded"
+  ],
   "type": "module",
+  "sideEffects": false,
+  "main": "./generated/index.js",
+  "types": "./generated/index.d.ts",
   "exports": {
-    "./certify": "./web/certify.js",
+    ".": {
+      "types": "./generated/index.d.ts",
+      "default": "./generated/index.js"
+    },
+    "./certify": {
+      "types": "./web/certify.d.ts",
+      "default": "./web/certify.js"
+    },
     "./wgsl": "./generated/certmath.wgsl",
     "./certs.json": "./certs.json"
   },
@@ -17,7 +40,10 @@
     "certs.json",
     "generated/certmath.wgsl",
     "generated/certify.html",
+    "generated/index.js",
+    "generated/index.d.ts",
     "web/certify.js",
+    "web/certify.d.ts",
     "web/certify_deno.js"
   ]
 }

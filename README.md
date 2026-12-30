@@ -14,7 +14,7 @@ Forty single-precision (`binary32`) mathematical functions written once in pure 
 | Gamma | `lgamma`, `digamma` |
 | Bessel & Lambert W | `bessel_i0`, `bessel_j0`, `lambert_w0` |
 
-Shader compilers may reorder, fuse, or flush floating-point operations—and Metal and WebGPU do so by default—so floating-point code tested on one GPU can silently diverge on another (for example, Apple Silicon WebGPU/Metal's built-in `tanh(44.36142)` returns `NaN` and `tanh(2^-31)` returns `0.0`). Integer arithmetic has one exact bit-level meaning everywhere.
+Shader compilers may reorder, fuse, or flush floating-point operations—and Metal and WebGPU do so by default—so floating-point code tested on one GPU can silently diverge on another. Built-ins can also simply be wrong: on an Apple M4 Pro, the WebGPU (Metal) built-in `tanh(44.36142)` (`0x42317218`) returns `NaN` and `tanh(44.0)` (`0x42300000`) returns `0.0`, where the answer is `1.0`. Integer arithmetic has one exact bit-level meaning everywhere.
 
 ## Drop-In Files & Packages
 
@@ -22,48 +22,72 @@ Copy a single generated file (zero runtime dependencies) or consume a native pac
 
 | Target | File / Package | Entry Points |
 |---|---|---|
-| **WebGPU (WGSL)** | [`generated/certmath.wgsl`](generated/certmath.wgsl) · `package.json` | `certmath_exp_bits(u32)`, `certmath_exp(f32)` |
+| **WebGPU (WGSL)** | [`generated/certmath.wgsl`](generated/certmath.wgsl) · `package.json` | `certmath_exp_bits(u32)`, `certmath_exp(f32)`; from npm, `import { wgsl, certify } from "certmath"` |
 | **Metal** | [`generated/certmath.metal`](generated/certmath.metal) | `certmath_exp_bits(uint)`, `certmath_exp(float)` |
 | **C99 / C++ / CUDA** | [`generated/certmath.h`](generated/certmath.h) | `certmath_exp_bits(uint32_t)`, `certmath_exp(float)` |
 | **Rust (`no_std`)** | [`generated/certmath.rs`](generated/certmath.rs) · `Cargo.toml` | `certmath::exp_bits(u32)`, `certmath::exp(f32)` |
-| **Swift** | [`generated/CertMath.swift`](generated/CertMath.swift) · `Package.swift` | `CertMath.exp_bits(UInt32)`, `CertMath.exp(Float)` |
+| **Swift** | [`generated/CertMath.swift`](generated/CertMath.swift) · `Package.swift` | `CertMath.expBits(UInt32)`, `CertMath.exp(Float)`; camelCase, as in `srgbEncodeBits`, `lambertW0` |
 | **Browser Diagnostic** | [`generated/certify.html`](generated/certify.html) | Open in any WebGPU browser (Quick or Exhaustive) |
 
-Need only a few functions (e.g., `4.7 KB` of WGSL for `exp` instead of `124 KB`)? Emit a minimal subset directly:
+Need only a few functions (e.g., 5.7 KB of WGSL for `exp` instead of 151 KB)? Emit a minimal subset directly, from a checkout or an installed wheel:
 
 ```sh
 python3 -m certmath subset wgsl exp tanh --out my_math.wgsl
 ```
 
+C subsets can be included together, and with the full `certmath.h`, in one translation unit, provided all come from the same certmath version.
+
+**Compilers:** the C header needs GCC or Clang (including Apple Clang and `clang-cl`), as C99 or C++; Microsoft's `cl.exe` is not supported, because the header uses `__builtin_clz`. Under `nvcc` every function is `__device__` code, so call it from kernels and not from host code. Rust needs 1.65 or later. In Swift, `import Foundation` brings in functions with the same names, so write `CertMath.exp(x)` there. The unrelated PyPI project `certmath-c99` is not part of this one.
+
 ### `_bits` Guarantee vs. Float Wrappers
 
 - **`*_bits(u32) -> u32`** carries the exact cross-device bit-identity guarantee.
-- The float convenience wrappers (`certmath_exp(f32)`, `certmath::exp(f32)`, `CertMath.exp(Float)`) call `*_bits` via bitcast; on GPUs, shader compilers may flush subnormal floats or alter NaN/infinity handling on float inputs/outputs outside the library's control.
-- Only the 40 public functions are supported entry points; internal helpers require caller-enforced preconditions and are private in Rust and Swift.
+- The float convenience wrappers (`certmath_exp(f32)`, `certmath::exp(f32)`, `CertMath.exp(Float)`) call the bits form via bitcast; on GPUs, shader compilers may flush subnormal floats or alter NaN/infinity handling on float inputs/outputs outside the library's control.
+- Only the 40 public functions are supported entry points. Names containing `certmath_internal_` are reserved, unsupported details, and private in Rust and Swift.
+- These names mean `binary32` permanently. Any future format would get names of its own (`_f16`, `_f64`).
 - Use `*_bits` where transcendental outputs must agree bit-for-bit across devices (reproducible renders, cross-vendor tests, reference oracles; full GPU lockstep simulation also requires deterministic basic `+`, `-`, `*`, `/`, and `fma` outside these calls). On CPUs, dedicated float libraries such as [CORE-MATH](https://core-math.gitlabpages.inria.fr/) are substantially faster; the C, Rust, and Swift ports are primarily bit-identical reference implementations.
 
 ## What Is Verified
 
 `python3 -m certmath prove` checks every function on all **4,294,967,296** binary32 bit patterns in two stages:
 
-1. **Outward-rounded double screening (`certmath/prove.c`):** compares against host `libm` (and custom double references in `prove.c` for `srgb_*`, `sinpi`/`cospi`, `silu`, `gelu`, negative `lgamma`, `digamma`, `bessel_i0`, `bessel_j0`) using strict outward-rounded binary64 intervals (`±2^-43` relative plus explicit zero-crossing slack). For the three inverse functions (`erfinv`, `ndtri`, `lambert_w0`), it checks monotonic forward-interval containment at the candidate's exact binary32 rounding-cell midpoints.
-2. **High-precision settlement (`certmath/prove.py`):** every borderline input is settled via exact `Fraction` arithmetic (algebraic functions & sRGB straight segments), adaptive directed interval arithmetic (`mpmath.iv` at `80→200→400→800` bits for elementary functions, `lgamma`, and forward-checked `asin`/`acos`/`atan`/`lambert_w0`), or adaptive `200→400→800`-bit `mpmath.mp` with forward containment checks (`erf`, `erfc`, `erfinv`, `ndtri`, `gelu`, `digamma`, `bessel_i0`, `bessel_j0`).
+1. **Double-precision screening (`certmath/prove.c`):** each output is compared with a `binary64` reference: the host's `libm`, or for `srgb_*`, `sinpi`/`cospi`, `sigmoid`, `silu`, `gelu`, `softplus`, negative `lgamma`, `digamma` and `bessel_i0` a formula in `prove.c` on top of it. An input passes only if everything within the reference's error budget rounds to that same output. For the inverse functions `erfinv`, `ndtri` and `lambert_w0`, the check is that the input lies between the forward function's values at the two edges of the output's rounding cell, by more than the budget.
+2. **Settlement of every borderline input (`certmath/prove.py`):** in exact rational arithmetic (`Fraction`) for `sqrt`, `rsqrt`, `cbrt`, the straight sRGB segments and all points with a rational answer; otherwise with `mpmath` at 200, 400 and 800 bits, where two successive precisions must agree and an unresolved near-tie is an error. `asin`, `acos`, `atan`, `erfinv`, `ndtri` and `lambert_w0` must also pass a forward check at both edges of the rounding cell.
 
-The trust base is therefore: host `libm` / custom double accuracy within the stated screening bounds, IEEE-754 `FE_TONEAREST` rounding in `prove.c`, and `mpmath` precision on the non-interval special functions. All 28 functions shared with CORE-MATH were additionally checked exhaustively across `2^32` inputs against CORE-MATH with identical fingerprints. See [`SPECIFICATION.md`](SPECIFICATION.md) for the exact per-function mathematical and special-value contract.
+### What you have to trust
 
-[`certs.json`](certs.json) records 16 per-chunk 64-bit fingerprints and their aggregate for all 40 functions, bound fail-closed to comment-stripped SHA-256 hashes of all five generated targets plus `prove.c` and `prove.py`. Any single changed output always changes the fingerprint; two crafted errors can cancel in a commutative sum, so matching fingerprints is fast regression evidence rather than cryptographic attestation.
+The result is exhaustive testing against high-precision references, not a formal proof. It rests on:
+
+- **The error budgets of the screening.** These are assumed of the host's `libm`, not proven. Relative error at most `2^-43` for the directly compared functions and `erfinv`, `2^-42` for `lambert_w0`, and `2^-41` (centre) or `2^-40` (tails) for `ndtri`; near the zeros of negative `lgamma`, `digamma` and `bessel_j0`, additional absolute terms of `2^-44` times the size of the parts being subtracted. A good `libm` stays within about `2^-52`, so the budgets leave a factor of several hundred.
+- **IEEE-754 arithmetic** in `prove.c`: formats and evaluation method are checked at compile time, rounding direction and subnormals at run time.
+- **`mpmath`** being accurate to well within its working precision. It is not interval arithmetic. (`mpmath.iv` is not used: it is experimental and returned wrong intervals on inputs that matter here.)
+
+As an independent check, the 27 functions that [CORE-MATH](https://core-math.gitlabpages.inria.fr/) also has for `binary32` (it has none for `sqrt`) give the same fingerprints on all `2^32` inputs. To repeat that, with git, a C compiler and a few minutes:
+
+```sh
+python3 scripts/verify_core_math.py
+```
+
+See [`SPECIFICATION.md`](SPECIFICATION.md) for the exact per-function mathematical and special-value contract.
+
+[`certs.json`](certs.json) records 16 per-chunk 64-bit fingerprints and their aggregate for all 40 functions, bound fail-closed to comment-stripped SHA-256 hashes of all five generated targets plus `prove.c` and `prove.py`, and the platform, compiler and library versions of the proof. Any single changed output always changes the fingerprint; two crafted errors can cancel in a commutative sum, so matching fingerprints is fast regression evidence rather than cryptographic attestation.
+
+[`evidence/conformance_vectors.json`](evidence/conformance_vectors.json) has a few dozen telling inputs for each function (special values, overflow boundaries, poles, sRGB knees, the hardest-to-round inputs of a large sample) with the exact answers, to check a new port or binding against. The Python, Rust and Swift tests all use it.
 
 ## Hardware Verification Evidence
 
-Sanitized exhaustive `40/40` (`3,840/3,840` chunk) device reports are tracked in [`evidence/devices/`](evidence/devices) and verified against [`certs.json`](certs.json) by `pytest`:
+**Committed reports.** Five device reports in [`evidence/devices/`](evidence/devices), each covering 40/40 functions on every input (3,840 chunks in all), are compared with [`certs.json`](certs.json) by `pytest`:
 
-- **Apple M4 Pro** — Metal (explicit `MTLMathMode.fast` + default `.relaxed`) and WebGPU (Chrome & Deno)
-- **AMD Radeon 780M** (RDNA 3, Mesa 26.3.2 on Linux) — WebGPU on Vulkan (Chromium & Deno)
+- **Apple M4 Pro** — WebGPU on Metal (Chrome)
+- **AMD Radeon 780M** (RDNA 3, Mesa 26.3.2 on Linux) — WebGPU on Vulkan, twice: Chromium (Dawn) and Deno (wgpu)
 - **AMD Radeon 860M** (Windows 11, driver 32.0.22042.20000) — WebGPU on Direct3D 12 (Chrome)
 - **NVIDIA Tesla T4** (driver 580.82.07) — CUDA (`nvcc` 13.0) and WebGPU on Vulkan (Deno)
-- **Apple M4 Pro CPU** — C (exhaustive `2^32`), Rust (exhaustive `2^32` + `cargo test`), Swift (sampled + `swift test`)
 
-Intel Arc, Qualcomm Adreno, ARM Mali, Safari, and Firefox have not yet been exhaustively checked—open [`generated/certify.html`](generated/certify.html) on your device to test them and export a JSON report.
+**Reported by the author, without a committed report.** On the Apple M4 Pro: native Metal, WebGPU in Deno, C and Rust on all `2^32` inputs, and Swift on a sample. `pytest` repeats all of these on a sample on any machine with the toolchain; its Metal run sets `MTLMathMode.fast` explicitly (in `certmath/ports.py`), the mode that gives the compiler the most freedom.
+
+Intel Arc, Qualcomm Adreno, ARM Mali, Safari, and Firefox have not yet been exhaustively checked—open [`generated/certify.html`](generated/certify.html) on your device to test them. The JSON of an exhaustive run can go into `evidence/devices/` as it is, where `pytest` checks it. The page needs `https://`, `localhost` or a local file, since browsers offer WebGPU to secure pages only.
+
+The page also measures the GPU's own built-ins. It reports a violation only where WGSL states a bound directly (`exp`, `exp2`, `log`, `log2`, `sin`, `cos`, `atan`, `inverseSqrt`), with allowance for the rounding of the reference; other built-ins are measured without a verdict, and `tanh` is checked for plainly unusable results, labelled as anomalies.
 
 ## Development & Verification
 
@@ -79,6 +103,9 @@ python3 -m certmath subset wgsl exp sin tanh --out /tmp/subset.wgsl
 
 # Re-prove one or all functions exhaustively (requires mpmath)
 uv run --with mpmath python -m certmath prove exp --threads 8
+
+# Rewrite the shared conformance vectors
+python3 scripts/conformance_vectors.py
 
 # Run full Python, C99, Rust, Swift, Metal, WGSL, and evidence test suites
 uv run --with pytest --with mpmath pytest -v

@@ -6,7 +6,7 @@ const adapter = await navigator.gpu?.requestAdapter();
 if (!adapter) Deno.exit(77);
 const info = adapter.info ?? {};
 console.error(
-  `adapter: vendor ${info.vendor || ""}, arch ${info.architecture || ""}, device ${info.device || ""}, ${info.description || ""}, fallback ${Boolean(adapter.isFallbackAdapter)}`,
+  `adapter: vendor ${info.vendor || ""}, arch ${info.architecture || ""}, device ${info.device || ""}, ${info.description || ""}, fallback ${Boolean(adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter ?? false)}`,
 );
 const device = await adapter.requestDevice();
 try {

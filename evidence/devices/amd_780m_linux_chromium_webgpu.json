@@ -5,7 +5,7 @@
  "hardware": "AMD Radeon 780M (RDNA 3)",
  "os": "Linux x86_64",
  "driver": "Mesa 26.3.2 (RADV PHOENIX)",
- "backend": "WebGPU (Chromium / ANGLE Vulkan)",
+ "backend": "WebGPU (Chromium / Dawn Vulkan)",
  "adapter": {
   "vendor": "amd",
   "architecture": "rdna-3",

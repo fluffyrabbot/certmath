@@ -28,24 +28,60 @@ fn special_values_and_wrappers() {
     assert_eq!(certmath::ndtri_bits(f32_bits(0.5)), 0);
 }
 
+type Bits = fn(u32) -> u32;
+
+const FUNCTIONS: [(&str, Bits); 40] = [
+    ("exp", certmath::exp_bits), ("exp2", certmath::exp2_bits), ("exp10", certmath::exp10_bits),
+    ("expm1", certmath::expm1_bits), ("log", certmath::log_bits), ("log2", certmath::log2_bits),
+    ("log10", certmath::log10_bits), ("log1p", certmath::log1p_bits), ("sin", certmath::sin_bits),
+    ("cos", certmath::cos_bits), ("tan", certmath::tan_bits), ("sinpi", certmath::sinpi_bits),
+    ("cospi", certmath::cospi_bits), ("asin", certmath::asin_bits), ("acos", certmath::acos_bits),
+    ("atan", certmath::atan_bits), ("sinh", certmath::sinh_bits), ("cosh", certmath::cosh_bits),
+    ("tanh", certmath::tanh_bits), ("asinh", certmath::asinh_bits), ("acosh", certmath::acosh_bits),
+    ("atanh", certmath::atanh_bits), ("sqrt", certmath::sqrt_bits), ("rsqrt", certmath::rsqrt_bits),
+    ("cbrt", certmath::cbrt_bits), ("srgb_encode", certmath::srgb_encode_bits),
+    ("srgb_decode", certmath::srgb_decode_bits), ("erf", certmath::erf_bits),
+    ("erfc", certmath::erfc_bits), ("erfinv", certmath::erfinv_bits), ("ndtri", certmath::ndtri_bits),
+    ("sigmoid", certmath::sigmoid_bits), ("silu", certmath::silu_bits), ("gelu", certmath::gelu_bits),
+    ("softplus", certmath::softplus_bits), ("lgamma", certmath::lgamma_bits),
+    ("digamma", certmath::digamma_bits), ("lambert_w0", certmath::lambert_w0_bits),
+    ("bessel_i0", certmath::bessel_i0_bits), ("bessel_j0", certmath::bessel_j0_bits),
+];
+
 #[test]
 fn canonical_nan_across_all_40_functions() {
-    let fns: [fn(u32) -> u32; 40] = [
-        certmath::exp_bits, certmath::exp2_bits, certmath::exp10_bits, certmath::expm1_bits,
-        certmath::log_bits, certmath::log2_bits, certmath::log10_bits, certmath::log1p_bits,
-        certmath::sin_bits, certmath::cos_bits, certmath::tan_bits, certmath::sinpi_bits,
-        certmath::cospi_bits, certmath::asin_bits, certmath::acos_bits, certmath::atan_bits,
-        certmath::sinh_bits, certmath::cosh_bits, certmath::tanh_bits, certmath::asinh_bits,
-        certmath::acosh_bits, certmath::atanh_bits, certmath::sqrt_bits, certmath::rsqrt_bits,
-        certmath::cbrt_bits, certmath::srgb_encode_bits, certmath::srgb_decode_bits,
-        certmath::erf_bits, certmath::erfc_bits, certmath::erfinv_bits, certmath::ndtri_bits,
-        certmath::sigmoid_bits, certmath::silu_bits, certmath::gelu_bits, certmath::softplus_bits,
-        certmath::lgamma_bits, certmath::digamma_bits, certmath::lambert_w0_bits,
-        certmath::bessel_i0_bits, certmath::bessel_j0_bits,
-    ];
-    for f in fns {
+    for (name, f) in FUNCTIONS {
         for nan in [0x7FC0_0000, 0xFFC0_0000, 0x7F80_0001] {
-            assert_eq!(f(nan), 0x7FC0_0000);
+            assert_eq!(f(nan), 0x7FC0_0000, "{name}");
         }
+    }
+}
+
+/// The vectors every port is checked against. They are in the repository but not in the published crate.
+#[test]
+fn shared_conformance_vectors() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/evidence/conformance_vectors.json");
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("skipped: no {path}, as in the published crate");
+            return;
+        }
+        Err(error) => panic!("{path}: {error}"),
+    };
+    assert!(text.contains("\"certmath.conformance.v1\""));
+    for (name, f) in FUNCTIONS {
+        // One line per function: "name": "x:y x:y ..."
+        let key = format!("\"{name}\": \"");
+        let start = text.find(&key).unwrap_or_else(|| panic!("no vectors for {name}")) + key.len();
+        let line = &text[start..start + text[start..].find('"').unwrap()];
+        let mut checked = 0;
+        for pair in line.split(' ') {
+            let (x, y) = pair.split_once(':').unwrap();
+            let (x, y) = (u32::from_str_radix(x, 16).unwrap(), u32::from_str_radix(y, 16).unwrap());
+            assert_eq!(f(x), y, "{name}({x:#010x})");
+            checked += 1;
+        }
+        assert!(checked >= 26, "{name}: only {checked} vectors");
     }
 }

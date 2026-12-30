@@ -2,19 +2,23 @@
 name = "certmath"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.65"
 license = "MIT OR Apache-2.0"
 description = "Forty bit-identical, integer-only binary32 math functions (no_std, forbid(unsafe_code))"
+repository = "https://github.com/fluffyrabbot/certmath"
+homepage = "https://github.com/fluffyrabbot/certmath"
 readme = "README.md"
 keywords = ["math", "ieee754", "no_std", "deterministic", "webgpu"]
 categories = ["mathematics", "no-std", "graphics"]
+# Anchored: an unanchored "README.md" would match one in any directory.
 include = [
-    "Cargo.toml",
-    "LICENSE-MIT",
-    "LICENSE-APACHE",
-    "README.md",
-    "SPECIFICATION.md",
-    "generated/certmath.rs",
-    "tests/rust_integration.rs",
+    "/Cargo.toml",
+    "/LICENSE-MIT",
+    "/LICENSE-APACHE",
+    "/README.md",
+    "/SPECIFICATION.md",
+    "/generated/certmath.rs",
+    "/tests/rust_integration.rs",
 ]
 
 [lib]

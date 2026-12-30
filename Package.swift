@@ -16,6 +16,8 @@ let package = Package(
                 "certmath.h",
                 "certmath.rs",
                 "certify.html",
+                "index.js",
+                "index.d.ts",
             ],
             sources: ["CertMath.swift"]
         ),

@@ -1,17 +1,26 @@
 """Check the core on an NVIDIA GPU, through CUDA and through WebGPU on Vulkan.
 
-    nvidia.py [--smoke]      on the machine with the GPU; writes nvidia.json
-    nvidia.py --verify DIR   back home; compares nvidia.json with certs.json
+    nvidia.py [--smoke] [--require-wgsl]      on the machine with the GPU; writes nvidia.json
+    nvidia.py --verify DIR [--require-wgsl]   back home; compares nvidia.json with certs.json
 
-With no NVIDIA GPU it runs the CUDA harness on the CPU over a sample instead, and says so.
+nvidia.json says in "mode" what was covered:
+
+    cuda+webgpu      both, on every input
+    cuda             CUDA on every input; WebGPU could not reach the card, and "wgsl_error" says why
+    cpu-simulation   no NVIDIA GPU: the CUDA harness compiled for the CPU, on a sample. Proves nothing about a GPU
+
+WebGPU needs a driver component that many CUDA machines lack, so by default "cuda" passes too, and says
+that it is CUDA only. With --require-wgsl anything but "cuda+webgpu" fails.
 Run it through `colablab run colablab.toml`.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -30,6 +39,8 @@ HERE = Path(__file__).resolve().parents[2]
 NAMES = [short(fn) for fn in FUNCTIONS]
 CERTS = certificates()                           # only proofs of the code exactly as it is
 SAMPLE = 1 << 12
+DUAL, CUDA_ONLY, SIMULATION = "cuda+webgpu", "cuda", "cpu-simulation"
+SOURCES = ("generated/certmath.h", "generated/certmath.wgsl", "certmath/check.cu", "web/certify.js", "web/certify_deno.js")
 if set(CERTS) != set(NAMES):
     sys.exit(f"Not proven as they stand: {', '.join(n for n in NAMES if n not in CERTS)}. Run python -m certmath prove.")
 os.environ["PATH"] += ":/usr/local/cuda/bin"
@@ -44,10 +55,23 @@ def shell(*command: str, **env: str) -> tuple[int, str]:
     return run.returncode, run.stdout + run.stderr
 
 
+def source_hashes() -> dict[str, str]:
+    """SHA-256 of the exact files that ran (with LF line endings)."""
+    return {name: hashlib.sha256((HERE / name).read_bytes().replace(b"\r\n", b"\n")).hexdigest() for name in SOURCES}
+
+
+def version(*command: str, line: int = 0) -> str | None:
+    code, text = shell(*command)
+    return text.strip().splitlines()[line].strip() if code == 0 and text.strip() else None
+
+
 def check(port: str, step: int) -> dict:
     """Fingerprints, seconds and per-sixteenth fingerprints of every function."""
+    report = ports.run(port, NAMES, step)
+    if report is None:
+        raise RuntimeError(f"{port}: this machine lacks the toolchain or the device")
     out = {}
-    for line in ports.run(port, NAMES, step).splitlines():
+    for line in report.splitlines():
         name, digest, seconds, *chunks = line.split()
         out[name] = {"digest": digest, "seconds": float(seconds), "chunks": chunks}
         verdict = "" if step > 1 else "  matches" if digest == CERTS[name]["digest"] else "  DIFFERS"
@@ -90,10 +114,11 @@ def reach_nvidia_with_vulkan(driver: str) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--smoke", action="store_true")
-    ap.add_argument("--verify", type=Path)
+    ap.add_argument("--verify", type=Path, metavar="DIR")
+    ap.add_argument("--require-wgsl", action="store_true", help="fail unless WebGPU was checked on the GPU as well")
     a = ap.parse_args()
     if a.verify:
-        return verify(json.loads((a.verify / "nvidia.json").read_text()))
+        return verify(json.loads((a.verify / "nvidia.json").read_text()), a.require_wgsl)
     code, gpu = shell("nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader")
     real = code == 0
     if a.smoke:
@@ -106,26 +131,45 @@ def main() -> int:
             print("smoke MISMATCH:", *diff, file=sys.stderr, flush=True)
             return 1
         return 0
-    result = {"gpu": gpu.strip() if real else None, "step": 1 if real else SAMPLE}
     out = Path(os.environ.get("REFINERY_OUTPUT_DIR", "."), "nvidia.json")
+    result = {
+        "mode": CUDA_ONLY if real else SIMULATION,
+        "gpu": gpu.strip() if real else None,
+        "step": 1 if real else SAMPLE,
+        "sources": source_hashes(),
+        "versions": {"python": platform.python_version(), "platform": platform.platform(),
+                     "compiler": version("nvcc", "--version", line=-1) if real else version("c++", "--version")},
+    }
+
+    def save() -> None:
+        out.write_text(json.dumps(result, indent=1) + "\n")
+
     result["cuda"] = check("cuda" if real else "cuda_harness_on_cpu", result["step"])
-    out.write_text(json.dumps(result, indent=1) + "\n")
+    save()
     if real:
-        result["nvcc"] = shell("nvcc", "--version")[1].strip().splitlines()[-1]
         # WebGPU needs a driver this machine may lack, so failing to reach it is a result, not an error.
         result["adapter"] = reach_nvidia_with_vulkan(gpu.strip().split(", ")[1])
+        result["versions"]["deno"] = version("deno", "--version")
         print("WebGPU adapter:", result["adapter"], flush=True)
         if is_nvidia(result["adapter"]):
             try:
                 result["wgsl"] = check("wgsl", 1)
-            except (RuntimeError, AttributeError) as error:
+                result["mode"] = DUAL
+            except RuntimeError as error:
                 result["wgsl_error"] = str(error)[-2000:]
-                print(result["wgsl_error"], flush=True)
-    out.write_text(json.dumps(result, indent=1) + "\n")
+        else:
+            result["wgsl_error"] = f"no NVIDIA WebGPU adapter: {result['adapter']}"
+        if "wgsl_error" in result:
+            print(result["wgsl_error"], flush=True)
+        save()
+    print("mode:", result["mode"], flush=True)
+    if a.require_wgsl and result["mode"] != DUAL:
+        print(f"--require-wgsl: this run covered only {result['mode']}", file=sys.stderr)
+        return 1
     return 0
 
 
-def verify(result: dict) -> int:
+def verify(result: dict, require_wgsl: bool = False) -> int:
     """Judge the returned fingerprints against the local proof, trusting nothing said remotely."""
     if not isinstance(result, dict):
         print("invalid report payload", file=sys.stderr)
@@ -144,9 +188,19 @@ def verify(result: dict) -> int:
     if not isinstance(result.get("cuda"), dict):
         print("missing required cuda results", file=sys.stderr)
         return 1
+    mode = SIMULATION if not gpu else DUAL if "wgsl" in result else CUDA_ONLY
+    if result.get("mode") != mode:
+        print(f"the report calls itself {result.get('mode')!r}, but its contents are {mode!r}", file=sys.stderr)
+        return 1
+    if require_wgsl and mode != DUAL:
+        print(f"--require-wgsl: the report covers only {mode}", file=sys.stderr)
+        return 1
+    if result.get("sources") != source_hashes():
+        print("the report is for other sources than these, or does not say which", file=sys.stderr)
+        return 1
 
     want = {n: c["digest"] for n, c in CERTS.items()} if step == 1 else ports.digests("c", NAMES, step)
-    print("GPU:", gpu or "none, a simulation on the CPU", "| WebGPU:", result.get("adapter", "not run"))
+    print("mode:", mode, "| GPU:", gpu or "none, a simulation on the CPU", "| WebGPU:", result.get("adapter", "not run"))
     failed = False
     for port in ("cuda", "wgsl"):
         if port not in result:

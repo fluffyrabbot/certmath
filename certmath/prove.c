@@ -2,11 +2,10 @@
 //   prove FUNCTION FIRST_CHUNK CHUNKS STEP
 // Prints "digest CHUNK HEX", "bad X GOT WANT" and "near X GOT". A near case is one where
 // the double-precision screening interval straddles a binary32 rounding boundary; prove.py
-// settles every near case with higher-precision / certified interval arithmetic.
+// settles every near case in exact rationals or multi-precision arithmetic.
 #define _GNU_SOURCE
 #define _DARWIN_C_SOURCE
 #define _REENTRANT
-#include <errno.h>
 #include <fenv.h>
 #include <float.h>
 #include <math.h>
@@ -18,7 +17,15 @@
 #include <string.h>
 #include "certmath.h"
 
-_Static_assert(sizeof(float) == 4 && sizeof(double) == 8, "IEEE binary32/binary64 required");
+_Static_assert(sizeof(float) == 4 && sizeof(double) == 8 && FLT_RADIX == 2, "IEEE binary32/binary64 required");
+_Static_assert(FLT_MANT_DIG == 24 && FLT_MIN_EXP == -125 && FLT_MAX_EXP == 128, "float must be IEEE binary32");
+_Static_assert(DBL_MANT_DIG == 53 && DBL_MIN_EXP == -1021 && DBL_MAX_EXP == 1024, "double must be IEEE binary64");
+#if !defined(FLT_EVAL_METHOD) || FLT_EVAL_METHOD != 0
+#error "prove.c needs float and double evaluated in their own precision (FLT_EVAL_METHOD == 0)"
+#endif
+#ifdef __FAST_MATH__
+#error "prove.c must not be compiled with -ffast-math"
+#endif
 
 static const double CERTMATH_PI = 3.14159265358979323846264338327950288;
 static const double CERTMATH_SQRT1_2 = 0.707106781186547524400844362104849039;
@@ -38,8 +45,8 @@ static double safe_lgamma(double x) {
 
 // Straight segments: (24-bit mantissa) * 323 or 25 fits in <=33 bits (exact in binary64).
 // Any exact binary32 midpoint requires 25|m (resp. 323|m), making the quotient exact in binary64;
-// non-multiples stay >= 1/50 (resp. 1/646) f32-ULP from any midpoint (>> 2^-29 binary64 rounding),
-// so single binary64 division cannot double-round to binary32.
+// non-multiples stay >= 1/400 (resp. 1/646) f32-ULP from any midpoint (>> 2^-29 binary64 rounding),
+// so single binary64 division cannot double-round to binary32. The 1/400 is attained, at 0x32465d4d.
 static double encode(double x, bool *exact) {
     const double a = fabs(x);
     *exact = a <= 0.0031308;
@@ -291,20 +298,35 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 FUNCTIONS_DIRECT(DIRECT)
 FUNCTIONS_INVERSE(INVERSE)
 
+// Decimal digits only: no sign, no space, nothing after the number.
 static bool parse_u32(const char *s, uint32_t *out) {
-    if (!s || !*s || s[0] == '-') return false;
-    errno = 0;
-    char *end = NULL;
-    unsigned long v = strtoul(s, &end, 10);
-    if (errno || end == s || *end != '\0' || v > UINT32_MAX) return false;
+    uint64_t v = 0;
+    if (!*s) return false;
+    for (; *s; s++) {
+        if (*s < '0' || *s > '9') return false;
+        v = v * 10u + (uint64_t)(*s - '0');
+        if (v > UINT32_MAX) return false;
+    }
     *out = (uint32_t)v;
     return true;
+}
+
+// What the compile-time checks cannot see: subnormals flushed to zero, or another rounding direction.
+static bool ieee_arithmetic(void) {
+    volatile float tiny = FLT_MIN;
+    volatile double small = DBL_MIN, one = 1.0;
+    return tiny / 2.0f > 0.0f && small / 2.0 > 0.0 && bits(tiny / 2.0f) == 0x00400000u
+        && one + 0x1p-53 == 1.0 && one + 0x1.8p-53 > 1.0;
 }
 
 int main(int argc, char **argv) {
     if (argc != 5) return 2;
     if (fegetround() != FE_TONEAREST) {
         fprintf(stderr, "rounding mode must be FE_TONEAREST\n");
+        return 4;
+    }
+    if (!ieee_arithmetic()) {
+        fprintf(stderr, "IEEE arithmetic with subnormals required\n");
         return 4;
     }
     uint32_t first = 0, chunks = 0;

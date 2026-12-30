@@ -8,12 +8,17 @@ then checks every one of the 2^32 inputs.
 from __future__ import annotations
 
 import math
-from decimal import Decimal as D, getcontext, localcontext
+from decimal import Context, Decimal as D, DivisionByZero, InvalidOperation, Overflow, ROUND_HALF_EVEN, localcontext
 from fractions import Fraction
 
 from .ir import BOOL, U32, U64, Node, Table, clz, const, function, join, lookup, mulhi, mulhi32, select, wide, widen
 
-getcontext().prec = 100
+# Every constant is computed while this module is imported, under one explicit context, so neither the
+# caller's precision nor its rounding mode can reach a table, and the caller's own context is untouched.
+# The matching __exit__ is the last line; a `with` block would indent the whole module.
+_CONSTRUCTION = localcontext(Context(prec=100, rounding=ROUND_HALF_EVEN, Emin=-999999, Emax=999999, capitals=1,
+                                     clamp=0, flags=[], traps=[InvalidOperation, DivisionByZero, Overflow]))
+_CONSTRUCTION.__enter__()
 LN2 = D(2).ln()
 
 
@@ -153,7 +158,7 @@ def signed_series(r: Node, s: Node, rmax: float, term, plus: Node, target=TARGET
 
 
 @function(U32, BOOL, U32)
-def certmath_round(q, inexact, u):
+def certmath_internal_round(q, inexact, u):
     """Round q * 2^(u - 149), or a little more if inexact, to the nearest float, ties to even."""
     room = const(8) - clz(q)
     drop = select(slt(room, -u), -u, room)
@@ -165,7 +170,7 @@ def certmath_round(q, inexact, u):
 def rounded(m: Node, e: Node) -> Node:
     """Bits of the float nearest m * 2^(e - 63), for a nonzero u64 m that stands for an inexact value."""
     n = clz(m)
-    return certmath_round((m << n).hi >> 1, const(1, BOOL), e - n + 119)
+    return certmath_internal_round((m << n).hi >> 1, const(1, BOOL), e - n + 119)
 
 
 def normalized(whole: Node, frac: Node) -> tuple[Node, Node]:
@@ -192,7 +197,7 @@ def odd_function(x: Node, term, large, *rules, alternate=False) -> Node:
 # ---- division and square root -----------------------------------------------------------
 
 @function(U64, U64)
-def certmath_divide(n, d):
+def certmath_internal_divide(n, d):
     """n / d in Q0.64, for n < d and d >= 2^63."""
     r = const(fix(D(24) / 17, 32)) - wide(d.hi, fix(D(16) / 17, 32)).hi     # 2^63 / d within 1/17
     for _ in range(3):
@@ -207,11 +212,11 @@ def certmath_divide(n, d):
 def quotient(n: Node, d: Node) -> tuple[Node, Node]:
     """n / d for any nonzero u64s, as rounded() takes it."""
     a, b = clz(n), clz(d)
-    return certmath_divide((n << a) >> 1, d << b), b - a
+    return certmath_internal_divide((n << a) >> 1, d << b), b - a
 
 
 @function(U64)
-def certmath_inverse_root(z):
+def certmath_internal_inverse_root(z):
     """1 / sqrt(z) in Q0.64, for z in [1, 4) in Q2.62; never too big."""
     big = ~(z.hi < SIGN)
     a, b = D("1.26411"), D("0.28637")             # a - b z is within 2.3% for z in [1, 2)
@@ -228,7 +233,7 @@ def certmath_inverse_root(z):
 def root(w: Node) -> tuple[Node, Node]:
     """(s, h) with sqrt(w) = s / 2^h, for a nonzero w in Q0.64 and s in Q1.63."""
     n = clz(w) & 0xFFFFFFFE
-    return mulhi(w << n, certmath_inverse_root(w << n)), n >> 1
+    return mulhi(w << n, certmath_internal_inverse_root(w << n)), n >> 1
 
 
 def root_input(ab: Node) -> tuple[Node, Node]:
@@ -243,7 +248,7 @@ def certmath_sqrt_bits(x):
     """Square root."""
     z, h = root_input(x & 0x7FFFFFFF)
     return cases((const(INF) < (x & 0x7FFFFFFF), NAN), ((x & 0x7FFFFFFF).eq(0), x), (~(x < SIGN), NAN), (x.eq(INF), INF),
-                 otherwise=rounded(mulhi(z, certmath_inverse_root(z)), h + 1))
+                 otherwise=rounded(mulhi(z, certmath_internal_inverse_root(z)), h + 1))
 
 
 @function(U32)
@@ -251,16 +256,16 @@ def certmath_rsqrt_bits(x):
     """1 / sqrt(x)."""
     z, h = root_input(x & 0x7FFFFFFF)
     return cases((const(INF) < (x & 0x7FFFFFFF), NAN), ((x & 0x7FFFFFFF).eq(0), x | INF), (~(x < SIGN), NAN), (x.eq(INF), 0),
-                 otherwise=rounded(certmath_inverse_root(z), const(-1) - h))
+                 otherwise=rounded(certmath_internal_inverse_root(z), const(-1) - h))
 
 
 # ---- 2^f and the exponentials ---------------------------------------------------------
 
-EXP2 = Table("CERTMATH_EXP2", U64, tuple(fix((LN2 * i / 16).exp(), 63) for i in range(16)))
+EXP2 = Table("CERTMATH_INTERNAL_EXP2", U64, tuple(fix((LN2 * i / 16).exp(), 63) for i in range(16)))
 
 
 @function(U64)
-def certmath_pow2(f):
+def certmath_internal_pow2(f):
     """2^f in Q1.63, for a fraction f in Q0.64."""
     g = f << 4
     c = LN2 / 16
@@ -294,7 +299,7 @@ def exponential(x: Node, tiny: int, overflow: int, underflow: int, scaled) -> No
         (ab < tiny, ONE),
         (negative & ~(ab < underflow), 0),
         (~negative & ~(ab < overflow), INF),
-        otherwise=rounded(certmath_pow2(frac), whole),
+        otherwise=rounded(certmath_internal_pow2(frac), whole),
     )
 
 
@@ -338,7 +343,7 @@ def certmath_expm1_bits(x):
     overflow = largest_float_at_most(Fraction((D(2) ** 128 - D(2) ** 103).ln())) + 1
     whole, frac = fixed_product(*split(clamp(ab, SMALL, overflow - 1)), 1 / LN2)
     down = negative_fixed(whole, frac)
-    power, one = certmath_pow2(select(positive, frac, down[1])), const(1 << 63, U64)
+    power, one = certmath_internal_pow2(select(positive, frac, down[1])), const(1 << 63, U64)
     shift = clamp(select(positive, whole, -down[0]), 0, 63)
     far = select(positive, power - (one >> shift), one - (power >> shift))
     small = ab < SMALL
@@ -351,7 +356,7 @@ def halves(ab: Node) -> tuple[Node, Node, Node]:
     """(e^x / 2, e^-x / 2, w), the first two in units of 2^(w - 63)."""
     whole, frac = fixed_product(*split(clamp(ab, TINY, HALF_OVERFLOW - 1)), 1 / LN2)
     down = negative_fixed(whole, frac)
-    return certmath_pow2(frac) >> 1, certmath_pow2(down[1]) >> clamp(whole - down[0] + 1, 0, 63), whole
+    return certmath_internal_pow2(frac) >> 1, certmath_internal_pow2(down[1]) >> clamp(whole - down[0] + 1, 0, 63), whole
 
 
 HALF_OVERFLOW = largest_float_at_most(Fraction((D(2) ** 129 - D(2) ** 104).ln())) + 1
@@ -393,16 +398,16 @@ def _reciprocals():
         yield c
 
 
-LOG_C = Table("CERTMATH_LOG_C", U32, tuple(_reciprocals()))
+LOG_C = Table("CERTMATH_INTERNAL_LOG_C", U32, tuple(_reciprocals()))
 
 
 def _log_table(name: str, scale: D) -> Table:
     return Table(name, U64, tuple(fix(-(D(c) / 128).ln() * scale, 64) & (1 << 64) - 1 for c in LOG_C.values))
 
 
-LOG_T = _log_table("CERTMATH_LOG_T", D(1))
-LOG2_T = _log_table("CERTMATH_LOG2_T", 1 / LN2)
-LOG10_T = _log_table("CERTMATH_LOG10_T", 1 / D(10).ln())
+LOG_T = _log_table("CERTMATH_INTERNAL_LOG_T", D(1))
+LOG2_T = _log_table("CERTMATH_INTERNAL_LOG2_T", 1 / LN2)
+LOG10_T = _log_table("CERTMATH_INTERNAL_LOG10_T", 1 / D(10).ln())
 
 
 def log1p_ratio(r: Node, s: Node, negative: Node, scale: D) -> Node:
@@ -482,7 +487,7 @@ def certmath_log10_bits(x):
 
 
 @function(U64)
-def certmath_log2_fraction(z):
+def certmath_internal_log2_fraction(z):
     """log2(z) in Q0.64, for z in [1, 2) in Q1.63."""
     t = (z.hi >> 8) + (ONE - 0x800000 - LOG_START)
     i, halve = (t >> 18) & 31, t >> 23
@@ -512,7 +517,7 @@ def certmath_log1p_bits(x):
     w = select(negative, -(widen(m) << (clamp(k, 0, 126) - 86)),
                ((widen(m) << 39) >> below) + (const(1 << 62, U64) >> clamp(above, 0, 63)))
     n = clz(w)
-    whole, frac = select(negative, const(-1), above + 1) - n, certmath_log2_fraction(w << n)
+    whole, frac = select(negative, const(-1), above + 1) - n, certmath_internal_log2_fraction(w << n)
     down = negative_fixed(whole, frac)
     far, far_e = natural(select(negative, down[0], whole), select(negative, down[1], frac))
     small = ab < SMALL
@@ -529,7 +534,7 @@ def log_plus_root(ab: Node, low: int, minus: bool) -> tuple[Node, Node]:
     s, h = root(square - one if minus else square + one)
     total = ((widen(m) << 38) >> below) + (s >> h)          # a quarter of the sum, over 2^above
     n = clz(total)
-    return natural(above + 2 - n, certmath_log2_fraction(total << n))
+    return natural(above + 2 - n, certmath_internal_log2_fraction(total << n))
 
 
 def _arcsine_term(n: int) -> D:
@@ -559,7 +564,7 @@ def certmath_atanh_bits(x):
         a, one = widen(m) << (k - 87), const(1 << 63, U64)
         q, e = quotient(one + a, one - a)
         n = clz(q)
-        m, e = natural(e - n, certmath_log2_fraction(q << n))
+        m, e = natural(e - n, certmath_internal_log2_fraction(q << n))
         return m, e - 1
     ab = x & 0x7FFFFFFF
     return odd_function(x, lambda n: D(1) / (2 * n + 1), large, (ab.eq(ONE), x ^ (ONE ^ INF)), (const(ONE) < ab, NAN))
@@ -569,7 +574,7 @@ def certmath_atanh_bits(x):
 
 # 2/pi, laid out so that the 128 bits from bit e - 115 times m give |x| 2/pi modulo 4.
 _BITS = fix(2 / PI * D(2) ** 91 / D(2) ** 128, 288)
-TWO_OVER_PI = Table("CERTMATH_TWO_OVER_PI", U32, tuple(_BITS >> (256 - 32 * i) & 0xFFFFFFFF for i in range(9)))
+TWO_OVER_PI = Table("CERTMATH_INTERNAL_TWO_OVER_PI", U32, tuple(_BITS >> (256 - 32 * i) & 0xFFFFFFFF for i in range(9)))
 
 
 def _sine(n: int) -> D:
@@ -611,7 +616,7 @@ def sine_or_cosine(v: Node, pick: Node | None = None, cosine=False) -> Node:
 
 
 @function(U32, U32)
-def certmath_quadrant(ab, turn):
+def certmath_internal_quadrant(ab, turn):
     """sin(|x| + turn * pi/2), for finite |x| >= 2^-12."""
     q, past, y, rest = nearest_quadrant(*turns(ab), turn)
     odd = ~((q & 1).eq(0))
@@ -622,7 +627,7 @@ def certmath_quadrant(ab, turn):
 
 
 @function(U32, U32)
-def certmath_half_turns(ab, turn):
+def certmath_internal_half_turns(ab, turn):
     """sin(pi (|x| + turn/2)), for |x| from 2^-32 up to below 2^24."""
     m, e = split(clamp(ab, 0x2F800000, 0x4B7FFFFF))
     p = widen(m) << (e - 87)                      # 2|x| modulo 4, exactly
@@ -638,14 +643,14 @@ def certmath_half_turns(ab, turn):
 def certmath_sin_bits(x):
     """Sine, for every finite x."""
     ab = x & 0x7FFFFFFF
-    return cases((~(ab < INF), NAN), (ab < 0x39800000, x), otherwise=certmath_quadrant(ab, const(0)) ^ (x & SIGN))
+    return cases((~(ab < INF), NAN), (ab < 0x39800000, x), otherwise=certmath_internal_quadrant(ab, const(0)) ^ (x & SIGN))
 
 
 @function(U32)
 def certmath_cos_bits(x):
     """Cosine, for every finite x."""
     ab = x & 0x7FFFFFFF
-    return cases((~(ab < INF), NAN), (ab < 0x39800000, ONE), otherwise=certmath_quadrant(ab, const(1)))
+    return cases((~(ab < INF), NAN), (ab < 0x39800000, ONE), otherwise=certmath_internal_quadrant(ab, const(1)))
 
 
 @function(U32)
@@ -668,14 +673,14 @@ def certmath_sinpi_bits(x):
     m, e = split_any(ab)                          # below 2^-32 it is pi x
     line = rounded(mulhi(widen(m) << 40, fix(PI / 4, 64)), e - 125)
     return cases((~(ab < INF), NAN), (ab.eq(0) | ~(ab < 0x4B800000), x & SIGN),
-                 otherwise=select(ab < 0x2F800000, line, certmath_half_turns(ab, const(0))) ^ (x & SIGN))
+                 otherwise=select(ab < 0x2F800000, line, certmath_internal_half_turns(ab, const(0))) ^ (x & SIGN))
 
 
 @function(U32)
 def certmath_cospi_bits(x):
     """cos(pi x), exact at whole and half numbers."""
     ab = x & 0x7FFFFFFF
-    return cases((~(ab < INF), NAN), (~(ab < 0x4B800000), ONE), otherwise=certmath_half_turns(ab, const(1)))
+    return cases((~(ab < INF), NAN), (~(ab < 0x4B800000), ONE), otherwise=certmath_internal_half_turns(ab, const(1)))
 
 
 # ---- inverse trigonometric functions ------------------------------------------------------
@@ -688,12 +693,12 @@ def _arctan(x: Fraction) -> D:
     return scale * sum((-1) ** k * x ** (2 * k + 1) / (2 * k + 1) for k in range(30))
 
 
-ATAN = Table("CERTMATH_ATAN", U64, tuple(fix(_arctan(Fraction(i, 4)), 64) for i in range(5)))
+ATAN = Table("CERTMATH_INTERNAL_ATAN", U64, tuple(fix(_arctan(Fraction(i, 4)), 64) for i in range(5)))
 HALF_PI = 0x3FC90FDB
 
 
 @function(U64, U64)
-def certmath_arctan(n, d):
+def certmath_internal_arctan(n, d):
     """atan(n / d) in Q0.64, for n <= d and d from 2^60 up to below 2^61."""
     # With c = i/4 near n/d, atan(n/d) = atan(c) + atan((n - c d) / (d + c n)).
     a, b = n.hi, d.hi >> 3
@@ -703,7 +708,7 @@ def certmath_arctan(n, d):
     rest, whole = (n << 2) - times(d, i), (d << 2) + times(n, i)
     negative = ~(rest.hi < SIGN)
     up = clz(whole)
-    r = certmath_divide(negate_if(negative, rest) << up, whole << up)
+    r = certmath_internal_divide(negate_if(negative, rest) << up, whole << up)
     v = mulhi(r, r)
     p = mulhi(r, horner(v, 0.0157, series(lambda k: D(1) / (2 * k + 1), 0.0157), 63, alternate=True)) << 1
     return lookup(ATAN, i) + negate_if(negative, p)
@@ -716,7 +721,7 @@ def certmath_atan_bits(x):
         m, k = split(clamp(ab, SMALL, INF - 1))
         above, below = scales(k)
         over, m, one = ~(ab < ONE), widen(m) << 37, const(1 << 60, U64)
-        angle = certmath_arctan(select(over, one >> clamp(above, 0, 63), m >> below), select(over, m, one))
+        angle = certmath_internal_arctan(select(over, one >> clamp(above, 0, 63), m >> below), select(over, m, one))
         return select(over, const(fix(PI / 2, 63), U64) - (angle >> 1), angle), select(over, const(0), const(-1))
     return odd_function(x, lambda n: D(1) / (2 * n + 1), large, alternate=True)
 
@@ -725,12 +730,12 @@ ROOT_HALF = 0x3F3504F3                            # sqrt(1/2), rounded down
 
 
 @function(U64)
-def certmath_arcsine(a):
+def certmath_internal_arcsine(a):
     """The smaller of asin(a) and acos(a), in Q0.64, for a in Q0.64 from 2^-30."""
     s, h = root(-mulhi(a, a))                     # 1 - a^2, exactly if a has at most 32 bits
     a, c = a >> 3, s >> (h + 2)
     low = a < c
-    return certmath_arctan(select(low, a, c), select(low, c, a))
+    return certmath_internal_arctan(select(low, a, c), select(low, c, a))
 
 
 def fraction(ab: Node, low: int) -> Node:
@@ -744,7 +749,7 @@ def certmath_asin_bits(x):
     """Inverse sine."""
     ab = x & 0x7FFFFFFF
     def large(ab):
-        angle, low = certmath_arcsine(fraction(ab, SMALL)), ab < ROOT_HALF + 1
+        angle, low = certmath_internal_arcsine(fraction(ab, SMALL)), ab < ROOT_HALF + 1
         return select(low, angle, const(fix(PI / 2, 63), U64) - (angle >> 1)), select(low, const(-1), const(0))
     return odd_function(x, _arcsine_term, large, (ab.eq(ONE), (x & SIGN) | HALF_PI), (const(ONE) < ab, NAN))
 
@@ -753,7 +758,7 @@ def certmath_asin_bits(x):
 def certmath_acos_bits(x):
     """Inverse cosine."""
     ab, positive = x & 0x7FFFFFFF, x < SIGN
-    angle, low = certmath_arcsine(fraction(ab, 0x30800000)) >> 2, ab < ROOT_HALF + 1
+    angle, low = certmath_internal_arcsine(fraction(ab, 0x30800000)) >> 2, ab < ROOT_HALF + 1
     # pi/2 -+ asin(|x|), or acos(|x|), or pi - acos(|x|).
     quarter, half = const(fix(PI / 2, 62), U64), const(fix(PI, 62), U64)
     m = select(low, select(positive, quarter - angle, quarter + angle), select(positive, angle, half - angle))
@@ -777,8 +782,8 @@ def certmath_tanh_bits(x):
     def large(ab):                                # (1 - E) / (1 + E) with E = e^(-2x); past 10 it rounds to 1
         m, k = split(clamp(ab, SMALL, 0x41200000))
         whole, frac = negative_fixed(*fixed_product(m, k + 1, 1 / LN2))
-        power, one = certmath_pow2(frac) >> -whole, const(1 << 63, U64)
-        return certmath_divide(one - power, one + power), const(-1)
+        power, one = certmath_internal_pow2(frac) >> -whole, const(1 << 63, U64)
+        return certmath_internal_divide(one - power, one + power), const(-1)
     return odd_function(x, _tanh_terms().__getitem__, large, alternate=True)
 
 
@@ -844,13 +849,13 @@ ERFC_POLY = _polynomial(_chebyshev(lambda t: _scaled_erfc(ERFC_K * (1 + t) / (2 
 
 
 @function(U64, U64)
-def certmath_scaled_erfc(a, k):
+def certmath_internal_scaled_erfc(a, k):
     """e^(x^2) erfc(x) in Q1.63, for x = 5.125 a/k from 0 to 10.25 and k from 2^60 up to below 2^61."""
     # One polynomial in t = (2x - 5.125) / (x + 5.125), which runs from -1 to 1.
     n, d = (a << 1) - k, a + k
     negative = ~(n.hi < SIGN)
     up = clz(d)
-    t = certmath_divide(negate_if(negative, n) << up, d << up)
+    t = certmath_internal_divide(negate_if(negative, n) << up, d << up)
     return signed_series(t, mulhi(t, t), 1.0, ERFC_POLY, negative)
 
 
@@ -868,7 +873,7 @@ def erfc_tail(ab: Node, normal=False) -> tuple[Node, Node]:
     m, e = split(ab)
     k = ERFC_K * D(2).sqrt() if normal else ERFC_K
     whole, frac = negative_fixed(*square_product(m, e, 1 / LN2 / (2 if normal else 1)))
-    return mulhi(certmath_pow2(frac), certmath_scaled_erfc(widen(m) << (e - 92), const(fix(k, 58), U64))), whole
+    return mulhi(certmath_internal_pow2(frac), certmath_internal_scaled_erfc(widen(m) << (e - 92), const(fix(k, 58), U64))), whole
 
 
 def _erf_term(n: int) -> D:
@@ -927,13 +932,13 @@ GUESS_POLY = _chebyshev(_guess, 12)
 
 
 @function(U32, U64)
-def certmath_inverse_erfc(whole, frac):
+def certmath_internal_inverse_erfc(whole, frac):
     """The x in Q4.60 with erfc(x) = 2^-(whole + frac), for whole + frac from 0.09 to 149."""
     # A guess to about 2^-19: x z is a polynomial in z = 1 / sqrt(2 + whole + frac).
     w = join(const(0), ((whole + 2) << 24) | (frac.hi >> 8))
     n = clz(w) & 0xFFFFFFFE
     w, h = w << n, n >> 1
-    r = certmath_inverse_root(w)
+    r = certmath_internal_inverse_root(w)
     z, mid = r.hi >> (const(3) - h), const(fix(GUESS_MID, 32))
     below = z < mid
     t = wide(select(below, mid - z, z - mid), fix(1 / GUESS_HALF, 30)) << 2
@@ -944,7 +949,7 @@ def certmath_inverse_erfc(whole, frac):
     # x + d + x d^2 + (1 + 4 x^2) d^3 / 3 + ...
     square, square_frac = square_product(x, const(130), 1 / LN2)
     up, up_frac = negative_fixed(whole - square - widen(frac < square_frac), frac - square_frac)
-    d = certmath_scaled_erfc(widen(x) << 38, const(fix(ERFC_K, 58), U64)) - (certmath_pow2(up_frac) >> clamp(-up, 0, 63))
+    d = certmath_internal_scaled_erfc(widen(x) << 38, const(fix(ERFC_K, 58), U64)) - (certmath_internal_pow2(up_frac) >> clamp(-up, 0, 63))
     less = ~(d.hi < SIGN)
     d = mulhi(negate_if(less, d) << 1, fix(PI.sqrt() / 2, 64))
     xd = mulhi32(d << 4, x << 8)
@@ -971,7 +976,7 @@ def certmath_erfinv_bits(x):
     near, near_e = odd_series(ab, INVERSE_SMALL, INVERSE_TERMS.__getitem__)
     rest = -fraction(ab, INVERSE_SMALL)           # 1 - |x|, exactly
     n = clz(rest)
-    far = certmath_inverse_erfc(*negative_fixed(-n - 1, certmath_log2_fraction(rest << n)))
+    far = certmath_internal_inverse_erfc(*negative_fixed(-n - 1, certmath_internal_log2_fraction(rest << n)))
     small = ab < INVERSE_SMALL
     bits = rounded(select(small, near, far), select(small, near_e, const(3)))
     return cases((const(ONE) < ab, NAN), (ab.eq(0), x), (ab.eq(ONE), x ^ (ONE ^ INF)), otherwise=bits | (x & SIGN))
@@ -992,7 +997,7 @@ def certmath_ndtri_bits(x):
     m, e = split_any(ab)
     up = clz(-p)
     whole, z = select(low, e - 126, -up), select(low, widen(m) << 40, -p << up)
-    far = mulhi(certmath_inverse_erfc(*negative_fixed(whole, certmath_log2_fraction(z))), fix(root2, 63))
+    far = mulhi(certmath_internal_inverse_erfc(*negative_fixed(whole, certmath_internal_log2_fraction(z))), fix(root2, 63))
     small = ~(ab < 0x3E800000) & (y.hi < 1 << 28)
     bits = rounded(select(small, near, far), select(small, -n, const(4)))
     return cases(((x & 0x7FFFFFFF).eq(0), INF | SIGN), (const(ONE) < x, NAN), (x.eq(ONE), INF), (x.eq(0x3F000000), 0),
@@ -1004,7 +1009,7 @@ def certmath_ndtri_bits(x):
 def decay(ab: Node) -> tuple[Node, Node, Node]:
     """(v, w, v 2^w) with e^-|x| = v * 2^w and v in Q1.63, for |x| from 2^-41 up to below 2^21."""
     whole, frac = negative_fixed(*fixed_product(*split(ab), 1 / LN2))
-    power = certmath_pow2(frac)
+    power = certmath_internal_pow2(frac)
     return power, whole, power >> clamp(-whole, 0, 63)
 
 
@@ -1076,7 +1081,7 @@ def certmath_softplus_bits(x):
     tiny = mulhi(power, log1p_ratio(e << 1, mulhi(e << 1, e << 1), const(0, BOOL), D(1)))
     # ln(1 + e^x) = ln(2) log2(1 + e), plus x if x is positive.
     whole, frac = fixed_product(*split(held), 1 / LN2)
-    log = certmath_log2_fraction(const(1 << 63, U64) + e)
+    log = certmath_internal_log2_fraction(const(1 << 63, U64) + e)
     total = frac + log
     m, k = natural(select(positive, whole + widen(total < log), const(0)), select(positive, total, log))
     small = ~positive & (e.hi < 1 << 25)
@@ -1217,9 +1222,9 @@ class Shifted:
         self.fixed = select(self.small, self.a >> clamp(const(3) - self.k, 0, 63), const(1 << 63, U64))
         # z = this * 2^(e - 63)
         self.z, self.e = choose(self.small, (self.fixed + const(1 << 63, U64), const(3)), (self.a, self.k))
-        self.log = self.e, certmath_log2_fraction(self.z)
+        self.log = self.e, certmath_internal_log2_fraction(self.z)
         # 1/z in Q0.64, then 16/z^2, up to 1/4
-        self.w = certmath_divide(const(1 << 62, U64), self.z) >> clamp(self.e - 1, 0, 63)
+        self.w = certmath_internal_divide(const(1 << 62, U64), self.z) >> clamp(self.e - 1, 0, 63)
         self.v = mulhi(self.w << 2, self.w << 2)
         # The factors of a (a+1) ... (a+7), in pairs: with u = a (a+7) it is u (u+6) (u+10) (u+12).
         more = self.fixed + const(7 << 60, U64)
@@ -1273,12 +1278,12 @@ def certmath_lgamma_bits(x):
     plain = m - select(k < 6, g57 << clamp(const(6) - k, 0, 63), g57 >> clamp(k - 6, 0, 63))
     # If z = a + 8, take off log2(a (a+1) ... (a+7)).
     n3 = clz(s.product)
-    product = s.k + 28 - s.shift - n3 - s.n - (s.n << 1), certmath_log2_fraction(s.product << n3)
+    product = s.k + 28 - s.shift - n3 - s.n - (s.n << 1), certmath_internal_log2_fraction(s.product << n3)
     # If x is negative, gamma(x) gamma(1 - x) = pi / sin(pi x).
     ratio = sine_or_cosine(turn.v, pick=turn.odd)
     sine = select(turn.odd, ratio, mulhi(turn.near, ratio))
     n4 = clz(sine)
-    sine = select(turn.odd, const(0), -turn.n) - n4, certmath_log2_fraction(sine << n4)
+    sine = select(turn.odd, const(0), -turn.n) - n4, certmath_internal_log2_fraction(sine << n4)
     zero = const(0), const(0, U64)
     pi = PI.ln() / LN2
     off = plus96(choose(s.small, product, zero),
@@ -1372,7 +1377,7 @@ def certmath_lambert_w0_bits(x):
     up, down = select(low, const(0), h), select(low, -h, const(0))
     total = (s >> clamp(down, 0, 63)) + (const(1 << 62, U64) >> clamp(up, 0, 63))
     n = clz(total)
-    q = (widen(up + 1 - n) << 57) | (certmath_log2_fraction(total << n) >> 7)
+    q = (widen(up + 1 - n) << 57) | (certmath_internal_log2_fraction(total << n) >> 7)
     high = ~(q.hi < LAMBERT_SPLIT << 25)
     middle = select(high, const((LAMBERT_SPLIT + LAMBERT_TOP) << 24), const(LAMBERT_SPLIT << 24))
     left = q.hi < middle
@@ -1388,13 +1393,13 @@ def certmath_lambert_w0_bits(x):
     # w + p - (1 + 1/u) p^2 / 2 + (1/3 + 2/(3u) + 1/(2 u^2)) p^3 - ...
     over, under = scales(k)
     whole, frac = negative_fixed(*fixed_product(u, k, 1 / LN2))
-    power = mulhi(ex, certmath_pow2(frac))                      # e |x| e^-u, in units of 2^(over - 63) below
+    power = mulhi(ex, certmath_internal_pow2(frac))                      # e |x| e^-u, in units of 2^(over - 63) below
     move = e - 124 + whole - over
     power = select(slt(move, const(0)), power >> clamp(-move, 0, 63), power << (move & 3))
     fixed, one = (widen(u) << 40) >> under, one >> over
     r = select(positive, power + one - fixed, one - fixed - power)
     less = ~(r.hi < SIGN)
-    inverse = certmath_divide(const(1 << 62, U64), widen(u) << 40)
+    inverse = certmath_internal_divide(const(1 << 62, U64), widen(u) << 40)
     p = mulhi(negate_if(less, r) << (under + 2), inverse)
     pu = mulhi(p << (under + 1), inverse) >> over                                           # p/u
     second = (mulhi(p, p) >> 1) + (mulhi(p, pu) >> 1)
@@ -1484,7 +1489,7 @@ def certmath_bessel_j0_bits(x):
     t, right = centred(over_128(ab))
     far = clamp(ab, BESSEL_SPLIT, INF - 1)
     z, h = root_input(far)
-    r = certmath_inverse_root(z)                       # 1/sqrt(x) = r / 2^h
+    r = certmath_internal_inverse_root(z)                       # 1/sqrt(x) = r / 2^h
     rr = mulhi(r, r)
     fourth = mulhi(rr, rr)
     v = select(near, mulhi(t, t), select(h < 2, fourth << 3, fourth >> clamp((h << 2) - 7, 0, 63)))     # 128/x^2
@@ -1533,7 +1538,7 @@ def certmath_bessel_i0_bits(x):
     t, right = centred(v)
     m, e = split(clamp(ab, BESSEL_SPLIT, I0_INF - 1))
     z, h = root_input(clamp(ab, BESSEL_SPLIT, I0_INF - 1))
-    r = certmath_inverse_root(z)                       # 1/sqrt(x) = r / 2^h
+    r = certmath_internal_inverse_root(z)                       # 1/sqrt(x) = r / 2^h
     w = mulhi(r, r) >> (h << 1)
     middle = const(fix(I0_MID, 64), U64)
     more = ~(w < middle)
@@ -1548,7 +1553,7 @@ def certmath_bessel_i0_bits(x):
     close = (mulhi(v << n, curve) >> clamp(top + n - 14, 0, 63)) + (const(1 << 63, U64) >> top)
     # Far: e^x curve / (4 sqrt(x)).
     whole, frac = fixed_product(m, e, 1 / LN2)
-    bits = rounded(select(near, close, mulhi(mulhi(certmath_pow2(frac), curve), r)), select(near, top, whole - h))
+    bits = rounded(select(near, close, mulhi(mulhi(certmath_internal_pow2(frac), curve), r)), select(near, top, whole - h))
     return cases((const(INF) < ab, NAN), (ab < TINY, ONE), (~(ab < I0_INF), INF), otherwise=bits)
 
 
@@ -1565,7 +1570,7 @@ def linear_segment(m: Node, e: Node, up: int, over: int) -> Node:
         r = (m * up - q * over) << 11
         q = q << 11
     more = r // over
-    return certmath_round(q + more, ~(more * over).eq(r), e - 1 - bits)
+    return certmath_internal_round(q + more, ~(more * over).eq(r), e - 1 - bits)
 
 
 def scaled_log2(z: Node, e: Node, bias: int, up: int, over: int, add: D) -> tuple[Node, Node]:
@@ -1575,7 +1580,7 @@ def scaled_log2(z: Node, e: Node, bias: int, up: int, over: int, add: D) -> tupl
     rest = times(const(fix(D(1) / over, 64), U64), n - whole * over)
     ratio = D(up) / over
     room = 0 if ratio < 1 else 2
-    part = mulhi(certmath_log2_fraction(z), fix(ratio / 2 ** room, 64))
+    part = mulhi(certmath_internal_log2_fraction(z), fix(ratio / 2 ** room, 64))
     if room:
         whole, part = whole + (part.hi >> (32 - room)), part << room
     frac = rest + part
@@ -1594,7 +1599,7 @@ def certmath_cbrt_bits(x):
     ab = x & 0x7FFFFFFF
     m, e = split_any(ab)
     whole, frac = scaled_log2(widen(m) << 40, e - 127, 150, 1, 3, D(0))
-    return cases((const(INF) < ab, NAN), (ab.eq(0) | ab.eq(INF), x), otherwise=rounded(certmath_pow2(frac), whole) | (x & SIGN))
+    return cases((const(INF) < ab, NAN), (ab.eq(0) | ab.eq(INF), x), otherwise=rounded(certmath_internal_pow2(frac), whole) | (x & SIGN))
 
 
 def srgb(x: Node, knee: Fraction, straight, curve, overflow: int) -> Node:
@@ -1614,7 +1619,7 @@ def certmath_srgb_encode_bits(x):
     """Linear light to sRGB: 12.92 x up to 0.0031308, then 1.055 x^(1/2.4) - 0.055. Odd, and unbounded."""
     def curve(m, e):
         whole, frac = scaled_log2(widen(m) << 40, e - 127, 12, 5, 12, D(0))
-        a = mulhi(certmath_pow2(frac), fix(D("1.055") / 2, 64))                       # Q2.62
+        a = mulhi(certmath_internal_pow2(frac), fix(D("1.055") / 2, 64))                       # Q2.62
         b = const(fix(D("0.055") * 16, 62), U64) >> (whole + 4)
         return rounded(a - b, whole + 1)
     return srgb(x, Fraction(31308, 10 ** 7), lambda m, e: linear_segment(m, e, 323, 25), curve, INF)
@@ -1628,7 +1633,7 @@ def certmath_srgb_decode_bits(x):
         n = clz(z)
         lift = -(D("1.055").ln() / LN2) * D("2.4")
         whole, frac = scaled_log2(z << n, e - 126 - n, 5, 12, 5, lift)
-        return rounded(certmath_pow2(frac), whole)
+        return rounded(certmath_internal_pow2(frac), whole)
     limit = (D(2) ** 128 - D(2) ** 103) ** (1 / D("2.4")) * D("1.055") - D("0.055")
     return srgb(x, Fraction(4045, 10 ** 5), lambda m, e: linear_segment(m, e, 25, 323), curve,
                 largest_float_at_most(Fraction(limit)) + 1)
@@ -1643,3 +1648,5 @@ FUNCTIONS = [
     certmath_sigmoid_bits, certmath_silu_bits, certmath_gelu_bits, certmath_softplus_bits,
     certmath_lgamma_bits, certmath_digamma_bits, certmath_lambert_w0_bits, certmath_bessel_i0_bits, certmath_bessel_j0_bits,
 ]
+
+_CONSTRUCTION.__exit__(None, None, None)
