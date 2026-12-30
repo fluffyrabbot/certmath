@@ -1,6 +1,6 @@
 # certmath — Bit-Identical, Integer-Only Binary32 Math for Every GPU & CPU
 
-Forty single-precision (`binary32`) mathematical functions written once in pure `u32`/`u64` integer arithmetic and emitted to **WGSL**, **Metal**, **CUDA / C99 / C++**, **Rust (`no_std`, `forbid(unsafe_code)`)**, and **Swift**, with exhaustive `2^32` verification and a standalone zero-server WebGPU diagnostic page ([`generated/certify.html`](generated/certify.html)).
+Forty single-precision (`binary32`) mathematical functions written once in pure `u32`/`u64` integer arithmetic and emitted to **WGSL**, **Metal**, **CUDA / C99 / C++**, **Rust (`no_std`, `forbid(unsafe_code)`)**, and **Swift**, with exhaustive `2^32` verification and a standalone zero-server WebGPU diagnostic page ([live page](https://fluffyrabbot.github.io/certmath/) · [`generated/certify.html`](generated/certify.html)).
 
 | Family | Functions |
 |---|---|
@@ -27,7 +27,7 @@ Copy a single generated file (zero runtime dependencies) or consume a native pac
 | **C99 / C++ / CUDA** | [`generated/certmath.h`](generated/certmath.h) | `certmath_exp_bits(uint32_t)`, `certmath_exp(float)` |
 | **Rust (`no_std`)** | [`generated/certmath.rs`](generated/certmath.rs) · `Cargo.toml` | `certmath::exp_bits(u32)`, `certmath::exp(f32)` |
 | **Swift** | [`generated/CertMath.swift`](generated/CertMath.swift) · `Package.swift` | `CertMath.expBits(UInt32)`, `CertMath.exp(Float)`; camelCase, as in `srgbEncodeBits`, `lambertW0` |
-| **Browser Diagnostic** | [`generated/certify.html`](generated/certify.html) | Open in any WebGPU browser (Quick or Exhaustive) |
+| **Browser Diagnostic** | [Live WebGPU page](https://fluffyrabbot.github.io/certmath/) · [`generated/certify.html`](generated/certify.html) | Run in any WebGPU browser (Quick or Exhaustive) |
 
 Need only a few functions (e.g., 5.7 KB of WGSL for `exp` instead of 151 KB)? Emit a minimal subset directly, from a checkout or an installed wheel:
 
@@ -85,7 +85,7 @@ See [`SPECIFICATION.md`](SPECIFICATION.md) for the exact per-function mathematic
 
 **Reported by the author, without a committed report.** On the Apple M4 Pro: native Metal, WebGPU in Deno, C and Rust on all `2^32` inputs, and Swift on a sample. `pytest` repeats all of these on a sample on any machine with the toolchain; its Metal run sets `MTLMathMode.fast` explicitly (in `certmath/ports.py`), the mode that gives the compiler the most freedom.
 
-Intel Arc, Qualcomm Adreno, ARM Mali, Safari, and Firefox have not yet been exhaustively checked—open [`generated/certify.html`](generated/certify.html) on your device to test them. The JSON of an exhaustive run can go into `evidence/devices/` as it is, where `pytest` checks it. The page needs `https://`, `localhost` or a local file, since browsers offer WebGPU to secure pages only.
+Intel Arc, Qualcomm Adreno, ARM Mali, Safari, and Firefox have not yet been exhaustively checked—open the [live WebGPU diagnostic page](https://fluffyrabbot.github.io/certmath/) (or [`generated/certify.html`](generated/certify.html) locally) on your device to test them. The JSON of an exhaustive run can go into `evidence/devices/` as it is, where `pytest` checks it. The page needs `https://`, `localhost` or a local file, since browsers offer WebGPU to secure pages only.
 
 The page also measures the GPU's own built-ins. It reports a violation only where WGSL states a bound directly (`exp`, `exp2`, `log`, `log2`, `sin`, `cos`, `atan`, `inverseSqrt`), with allowance for the rounding of the reference; other built-ins are measured without a verdict, and `tanh` is checked for plainly unusable results, labelled as anomalies.
 
