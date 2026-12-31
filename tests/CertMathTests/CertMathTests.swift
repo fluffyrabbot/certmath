@@ -78,13 +78,23 @@ final class CertMathTests: XCTestCase {
         let file = try JSONDecoder().decode(File.self, from: data)
         XCTAssertEqual(file.schema, "certmath.conformance.v1")
         XCTAssertEqual(Set(file.vectors.keys), Set(Self.functions.map(\.0)))
+        let hexDigits = CharacterSet(charactersIn: "0123456789abcdef")
         for (name, f) in Self.functions {
-            let pairs = try XCTUnwrap(file.vectors[name]).split(separator: " ")
+            let pairs = try XCTUnwrap(file.vectors[name]).split(separator: " ", omittingEmptySubsequences: false)
             XCTAssertGreaterThanOrEqual(pairs.count, 26, name)
             for pair in pairs {
-                let bits = pair.split(separator: ":").compactMap { UInt32($0, radix: 16) }
-                XCTAssertEqual(bits.count, 2, name)
-                XCTAssertEqual(f(bits[0]), bits[1], "\(name)(0x\(pair.prefix(8)))")
+                let parts = pair.split(separator: ":", omittingEmptySubsequences: false)
+                XCTAssertEqual(parts.count, 2, "\(name): malformed pair \(pair)")
+                guard parts.count == 2 else { continue }
+                let xStr = String(parts[0])
+                let yStr = String(parts[1])
+                XCTAssertEqual(xStr.count, 8, "\(name): invalid x token \(xStr)")
+                XCTAssertEqual(yStr.count, 8, "\(name): invalid y token \(yStr)")
+                XCTAssertTrue(xStr.unicodeScalars.allSatisfy { hexDigits.contains($0) }, "\(name): non-hex x \(xStr)")
+                XCTAssertTrue(yStr.unicodeScalars.allSatisfy { hexDigits.contains($0) }, "\(name): non-hex y \(yStr)")
+                let x = try XCTUnwrap(UInt32(xStr, radix: 16), "\(name): \(xStr)")
+                let y = try XCTUnwrap(UInt32(yStr, radix: 16), "\(name): \(yStr)")
+                XCTAssertEqual(f(x), y, "\(name)(0x\(xStr))")
             }
         }
     }

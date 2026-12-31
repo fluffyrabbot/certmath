@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import decimal
 from functools import cache
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -30,10 +31,58 @@ NAMES = [short(fn) for fn in FUNCTIONS]
 BY_NAME = dict(zip(NAMES, FUNCTIONS))
 STEP = 1 << 14
 NAN, INF, NEG = 0x7FC00000, 0x7F800000, 0x80000000
+SOFTWARE_ADAPTER_TOKENS = (
+    "fallback true", "swiftshader", "llvmpipe", "lavapipe", "software", "microsoft basic render",
+)
 
 
 def bits(x: float) -> int:
     return struct.unpack("<I", struct.pack("<f", x))[0]
+
+
+# Expected outputs at (+inf, -inf) from SPECIFICATION.md.
+INF_EXPECTED = {
+    "exp": (INF, 0),
+    "exp2": (INF, 0),
+    "exp10": (INF, 0),
+    "expm1": (INF, bits(-1.0)),
+    "log": (INF, NAN),
+    "log2": (INF, NAN),
+    "log10": (INF, NAN),
+    "log1p": (INF, NAN),
+    "sin": (NAN, NAN),
+    "cos": (NAN, NAN),
+    "tan": (NAN, NAN),
+    "sinpi": (NAN, NAN),
+    "cospi": (NAN, NAN),
+    "asin": (NAN, NAN),
+    "acos": (NAN, NAN),
+    "atan": (0x3FC90FDB, 0xBFC90FDB),
+    "sinh": (INF, INF | NEG),
+    "cosh": (INF, INF),
+    "tanh": (bits(1.0), bits(-1.0)),
+    "asinh": (INF, INF | NEG),
+    "acosh": (INF, NAN),
+    "atanh": (NAN, NAN),
+    "sqrt": (INF, NAN),
+    "rsqrt": (0, NAN),
+    "cbrt": (INF, INF | NEG),
+    "srgb_encode": (INF, INF | NEG),
+    "srgb_decode": (INF, INF | NEG),
+    "erf": (bits(1.0), bits(-1.0)),
+    "erfc": (0, bits(2.0)),
+    "erfinv": (NAN, NAN),
+    "ndtri": (NAN, NAN),
+    "sigmoid": (bits(1.0), 0),
+    "silu": (INF, NEG),
+    "gelu": (INF, NEG),
+    "softplus": (INF, 0),
+    "lgamma": (INF, INF),
+    "digamma": (INF, NAN),
+    "lambert_w0": (INF, NAN),
+    "bessel_i0": (INF, INF),
+    "bessel_j0": (0, 0),
+}
 
 
 def run_cli(*args, cwd=ROOT, **kwargs):
@@ -71,18 +120,36 @@ def test_every_function_is_proven_as_it_stands():
 
 def check_device_report(data: dict, certs: dict) -> None:
     """An exhaustive report, from the job on NVIDIA or exported by certify.html, that agrees with every certificate."""
-    assert data["step"] == 1
+    assert type(data.get("step")) is int and data["step"] == 1
     assert data.get("chunksChecked", list(range(16))) == list(range(16))
     assert data.get("status", "completed") == "completed"
+    assert data.get("fatalError") is None
+    assert data.get("mode") != "quick"
     adapter = data.get("adapter")
-    assert not (isinstance(adapter, dict) and (adapter.get("fallback") or adapter.get("isFallbackAdapter"))), "software"
+    if isinstance(adapter, dict):
+        assert not (adapter.get("fallback") or adapter.get("isFallbackAdapter")), "software"
+        adapter_text = " ".join(str(v) for v in adapter.values() if isinstance(v, str)).lower()
+        assert not any(tok in adapter_text for tok in SOFTWARE_ADAPTER_TOKENS), "software"
+    elif isinstance(adapter, str):
+        assert not any(tok in adapter.lower() for tok in SOFTWARE_ADAPTER_TOKENS), "software"
+    is_certify_report = data.get("schema") == "certmath.certify.report.v1"
+    if is_certify_report:
+        assert data.get("mode") == "exhaustive"
+        assert "chunksChecked" in data and data["chunksChecked"] == list(range(16))
+        assert data.get("status") == "completed"
+        assert data.get("expectedFunctions") == len(NAMES)
+        assert data.get("librarySha256") == hashlib.sha256((GENERATED / "certmath.wgsl").read_bytes()).hexdigest()
+        assert data.get("proverSha256") == prover_hash()
     groups = {key: data[key] for key in ("functions", "cuda", "wgsl") if key in data}
     assert groups
     for label, entries in groups.items():
         assert set(entries) == set(NAMES), label
         for name in NAMES:
-            assert entries[name]["digest"] == certs[name]["digest"], (label, name)
-            assert entries[name]["chunks"] == certs[name]["chunks"], (label, name)
+            entry = entries[name]
+            assert entry["digest"] == certs[name]["digest"], (label, name)
+            assert entry["chunks"] == certs[name]["chunks"], (label, name)
+            if is_certify_report:
+                assert entry.get("status") == "matched" and entry.get("referenceMatched") is True, (label, name)
 
 
 def test_committed_device_evidence_matches_certificates():
@@ -93,7 +160,10 @@ def test_committed_device_evidence_matches_certificates():
     for ev_file in ev_files:
         raw = ev_file.read_text()
         assert "/Users/" not in raw and "@gmail.com" not in raw, ev_file.name
-        check_device_report(json.loads(raw), certs)
+        data = json.loads(raw)
+        check_device_report(data, certs)
+        if ev_file.name == "nvidia_t4_cuda_webgpu.json":
+            assert {"cuda", "wgsl"} <= set(data)
 
 
 @pytest.mark.parametrize("port", [p for p in ports.PORTS if p != "c"])
@@ -124,7 +194,13 @@ def test_nvidia_job_refuses_unproven_code_and_wrong_answers(tmp_path):
     (tmp_path / "nvidia.json").write_text(json.dumps(result))
     assert job(ROOT, "--verify", tmp_path).returncode == 0
     assert job(ROOT, "--verify", tmp_path, "--require-wgsl").returncode == 1
-    dual = result | {"mode": "cuda+webgpu", "wgsl": proven}
+    assert job(ROOT, "--smoke", "--require-wgsl").returncode == 2
+    assert job(ROOT, "--smoke", "--verify", tmp_path).returncode == 2
+    dual = result | {
+        "mode": "cuda+webgpu",
+        "adapter": "vendor 4318, arch , device 7864, Tesla T4, fallback false",
+        "wgsl": proven,
+    }
     assert verdict(dual, require_wgsl=True) == 0
     bad_chunks = list(proven["exp"]["chunks"])
     bad_chunks[0] = "0" * 16
@@ -134,8 +210,16 @@ def test_nvidia_job_refuses_unproven_code_and_wrong_answers(tmp_path):
         result | {"cuda": {k: v for k, v in proven.items() if k != "cos"}},
         {k: v for k, v in result.items() if k != "cuda"},
         result | {"step": 4096},
+        result | {"step": True},
+        result | {"gpu": True},
+        result | {"gpu": "   "},
+        result | {"gpu": None, "step": nvidia.SAMPLE, "mode": "cpu-simulation", "wgsl": proven},
         result | {"mode": "cuda+webgpu"},
         dual | {"mode": "cuda"},
+        dual | {"wgsl_error": "driver failed"},
+        dual | {"adapter": "vendor 4318, device 7864, Tesla T4, fallback true"},
+        dual | {"adapter": "vendor 0, SwiftShader, fallback false"},
+        {k: v for k, v in dual.items() if k != "adapter"},
         {k: v for k, v in result.items() if k != "sources"},
         result | {"sources": result["sources"] | {"generated/certmath.h": "0" * 64}},
     ):
@@ -236,6 +320,9 @@ def test_certificate_validation_and_cli_fail_closed(tmp_path):
         cert | {"wrong": False},
         cert | {"wrong": 0.0},
         cert | {"inputs": float(1 << 32)},
+        cert | {"environment": ""},
+        cert | {"environment": "not-hex!"},
+        {k: v for k, v in cert.items() if k != "environment"},
     ):
         assert not is_valid_cert(fn, mutated, psha)
 
@@ -258,13 +345,20 @@ def test_certs_file_is_rejected_as_a_whole_if_it_is_not_what_it_says(tmp_path):
     assert all(cert["environment"] in environments for cert in raw.values())
     data = json.loads(text)
     meta = data["_meta"]
+    env_id, env = next(iter(meta["environments"].items()))
     for broken in (
         text.replace('"exp2": {', '"exp": {', 1),                                   # a duplicate key
+        text.replace('"wrong": 0', '"wrong": NaN', 1),                              # nonstandard JSON constant
         json.dumps(data | {"exp3": data["exp"]}),
         json.dumps({k: v for k, v in data.items() if k != "_meta"}),
         json.dumps(data | {"_meta": meta | {"schema": "certmath.certs.v2"}}),
         json.dumps(data | {"_meta": meta | {"fingerprint": "other"}}),
         json.dumps(data | {"_meta": meta | {"extra": 1}}),
+        json.dumps(data | {"_meta": meta | {"environments": None}}),
+        json.dumps(data | {"_meta": meta | {"environments": {env_id: {}}}}),
+        json.dumps(data | {"_meta": meta | {"environments": {"00000000": env}}}),
+        json.dumps(data | {"_meta": meta | {"environments": {env_id: env | {"compiler": 123}}}}),
+        json.dumps(data | {"_meta": meta | {"environments": {env_id: env | {"compiler": "   "}}}}),
         "[]", "", "{",
     ):
         with pytest.raises(cli.CertsError):
@@ -272,6 +366,16 @@ def test_certs_file_is_rejected_as_a_whole_if_it_is_not_what_it_says(tmp_path):
         (tmp_path / "certs.json").write_text(broken)
         refused = run_cli("check", "--out-dir", tmp_path)
         assert refused.returncode == 1 and "certs.json" in refused.stdout and "run prove:" in refused.stdout
+
+
+def test_prove_refuses_to_overwrite_malformed_certs(tmp_path):
+    pytest.importorskip("mpmath")
+    assert run_cli("generate", "--out-dir", tmp_path).returncode == 0
+    broken = "{not valid json"
+    (tmp_path / "certs.json").write_text(broken)
+    refused = run_cli("prove", "exp", "--step", "16384", "--threads", "1", "--out-dir", tmp_path)
+    assert refused.returncode == 1 and "refusing to overwrite" in refused.stderr
+    assert (tmp_path / "certs.json").read_text() == broken
 
 
 def test_check_is_silent_when_all_is_well_and_files_are_world_readable(tmp_path):
@@ -282,6 +386,9 @@ def test_check_is_silent_when_all_is_well_and_files_are_world_readable(tmp_path)
     if sys.platform != "win32":
         written = [p for p in tmp_path.rglob("*") if p.is_file()]
         assert {p.stat().st_mode & 0o777 for p in [*written, ROOT / "certs.json"]} == {0o644}
+    (tmp_path / "web" / "certify.js").unlink()
+    missing_web = run_cli("check", "--out-dir", tmp_path)
+    assert missing_web.returncode == 1 and "web/certify.js" in missing_web.stdout
 
 
 def test_prover_hash_and_check_do_not_depend_on_line_endings(tmp_path, monkeypatch):
@@ -423,16 +530,34 @@ def test_conformance_vectors_are_current_and_the_oracle_agrees():
     assert 20_000 < len(text) < 50_000
     data = json.loads(text)
     assert data["schema"] == "certmath.conformance.v1" and list(data["vectors"]) == NAMES
+    assert set(INF_EXPECTED) == set(NAMES)
     settled = 0
+    inf_checked = 0
     for name, line in data["vectors"].items():
         for pair in line.split():
             x, y = (int(v, 16) for v in pair.split(":"))
+            if x in (INF, INF | NEG):
+                assert y == INF_EXPECTED[name][0 if x == INF else 1], (name, hex(x), hex(y))
+                inf_checked += 1
+                continue
+            if x & 0x7FFFFFFF > INF:
+                assert y == NAN, (name, hex(x), hex(y))
+                continue
             try:
                 assert exact(name, x) == y, (name, hex(x))
                 settled += 1
-            except ValueError:                   # infinite, NaN or outside the domain
-                assert x & 0x7FFFFFFF >= INF or y == NAN, (name, hex(x))
+            except ValueError:                   # outside the real domain
+                assert y == NAN, (name, hex(x))
     assert settled > 1000
+    assert inf_checked == 2 * len(NAMES)
+    for name, required_xs in (
+        ("sinpi", ("4affffff", "4b000000", "caffffff", "cb000000")),
+        ("cospi", ("4b7fffff", "4b800000", "cb7fffff", "cb800000")),
+        ("lgamma", ("caffffff", "cb000000")),
+        ("digamma", ("caffffff", "cb000000")),
+    ):
+        xs = {pair.split(":")[0] for pair in data["vectors"][name].split()}
+        assert set(required_xs) <= xs, (name, required_xs)
 
 
 def test_command_line_numbers_are_plain_digits(tmp_path):
@@ -537,6 +662,7 @@ def test_certify_js_judges_builtins_without_false_violations():
 def test_browser_page_report(tmp_path):
     page = (GENERATED / "certify.html").read_text()
     assert '<option value="quick" selected>' in page and "<noscript>" in page and "all 40 functions" not in page
+    assert "no WGSL violations detected" in page and "float steps" in page and "within the WGSL bound" not in page
     assert page.count("</script>") == 2
     result = json.loads(deno("run", "--no-check", "--unstable-webgpu", "--allow-read", f"--allow-write={tmp_path}",
                              ROOT / "tests" / "run_page.js", GENERATED / "certify.html", tmp_path, "quick", "cosh",
@@ -559,9 +685,31 @@ def test_browser_page_report(tmp_path):
     certs = certificates()
     with pytest.raises(AssertionError):
         check_device_report(report, certs)
-    full = report | {"mode": "exhaustive", "status": "completed", "chunksChecked": list(range(16)), "functions": {
-        name: tanh | {"digest": certs[name]["digest"], "chunks": certs[name]["chunks"]} for name in NAMES}}
+    full = report | {
+        "mode": "exhaustive",
+        "status": "completed",
+        "expectedFunctions": len(NAMES),
+        "chunksChecked": list(range(16)),
+        "functions": {
+            name: tanh | {"status": "matched", "referenceMatched": True,
+                          "digest": certs[name]["digest"], "chunks": certs[name]["chunks"]}
+            for name in NAMES
+        },
+    }
     check_device_report(full, certs)
+    for bad_report in (
+        full | {"step": True},
+        full | {"mode": "quick"},
+        {k: v for k, v in full.items() if k != "chunksChecked"},
+        full | {"fatalError": "device lost"},
+        full | {"adapter": "vendor 0, SwiftShader, fallback false"},
+        full | {"adapter": "vendor 4318, Tesla T4, fallback true"},
+        full | {"librarySha256": "0" * 64},
+        full | {"proverSha256": "0" * 64},
+        full | {"functions": {**full["functions"], "exp": full["functions"]["exp"] | {"referenceMatched": False}}},
+    ):
+        with pytest.raises(AssertionError):
+            check_device_report(bad_report, certs)
 
 
 def test_symmetry_and_special_values():
@@ -574,8 +722,148 @@ def test_symmetry_and_special_values():
         for name in ("cos", "cospi", "cosh", "bessel_i0", "bessel_j0"):
             assert f[name](x | NEG) == f[name](x), name
     for name in NAMES:
+        assert f[name](INF) == INF_EXPECTED[name][0], (name, "+inf")
+        assert f[name](INF | NEG) == INF_EXPECTED[name][1], (name, "-inf")
         for nan in (NAN, NAN | NEG, 0x7F800001):
             assert f[name](nan) == NAN, name
+
+
+def test_check_cu_uses_include_path_not_sibling_header(tmp_path):
+    shutil.copy2(ROOT / "certmath" / "check.cu", tmp_path / "check.cu")
+    (tmp_path / "certmath.h").write_text('#error "sibling certmath.h must not shadow -I generated"\n')
+    harness = tmp_path / "check"
+    subprocess.run(
+        ["c++", "-O1", "-std=c++17", "-x", "c++", "-I", str(GENERATED), str(tmp_path / "check.cu"), "-o", str(harness)],
+        check=True,
+    )
+    assert subprocess.run([str(harness), "16384", "exp"], capture_output=True).returncode == 0
+
+
+def test_ports_reject_invalid_steps():
+    for bad in (0, -1, 3, True, 1.0, 1 << 29):
+        with pytest.raises(ValueError):
+            ports.run("c", ["exp"], bad)
+    for gpu_port in ("metal", "wgsl", "cuda", "cuda_harness_on_cpu"):
+        with pytest.raises(ValueError):
+            ports.run(gpu_port, ["exp"], 1 << 15)
+
+
+def test_certify_js_snapshot_abort_empty_builtin_and_types(tmp_path):
+    if not shutil.which("deno"):
+        pytest.skip("no deno")
+    subprocess.run(["deno", "check", "web/certify.d.ts", "generated/index.d.ts"], cwd=ROOT, check=True,
+                   capture_output=True, text=True)
+    ts_probe = tmp_path / "types_ok.ts"
+    ts_probe.write_text(
+        f'import {{ certify, probeWitness, WGSL_BUILTINS, type BuiltinSpec }} from "{(ROOT / "generated" / "index.js").as_uri()}";\n'
+        "const known: BuiltinSpec = WGSL_BUILTINS.exp;\n"
+        "const maybe: BuiltinSpec | undefined = WGSL_BUILTINS.gelu;\n"
+        "void known; void maybe; void certify; void probeWitness;\n"
+    )
+    subprocess.run(["deno", "check", str(ts_probe)], cwd=ROOT, check=True, capture_output=True, text=True)
+    ts_bad = tmp_path / "types_bad.ts"
+    ts_bad.write_text(
+        f'import {{ WGSL_BUILTINS, type BuiltinSpec }} from "{(ROOT / "generated" / "index.js").as_uri()}";\n'
+        "const bad: BuiltinSpec = WGSL_BUILTINS.gelu;\n"
+        "void bad;\n"
+    )
+    assert subprocess.run(["deno", "check", str(ts_bad)], cwd=ROOT, capture_output=True, text=True).returncode != 0
+
+    probe = """
+      import { certify, probeWitness, shader, WGSL_BUILTINS } from "./web/certify.js";
+      for (const empty of ["", "   "]) {
+        for (const fn of [
+          () => shader("", "exp", empty),
+          () => certify(null, "", "exp", { builtin: empty }),
+          () => probeWitness(null, "", "exp", empty, 0x3f800000),
+        ]) {
+          let err = null;
+          try { await fn(); } catch (e) { err = e; }
+          if (!(err instanceof RangeError)) throw new Error(`expected RangeError for ${JSON.stringify(empty)}: ${err}`);
+        }
+      }
+
+      globalThis.GPUBufferUsage ??= { STORAGE: 1, COPY_SRC: 2, COPY_DST: 4, UNIFORM: 8, MAP_READ: 16 };
+      globalThis.GPUMapMode ??= { READ: 1 };
+      const makeMockDevice = () => ({
+        pushErrorScope() {},
+        async popErrorScope() { return null; },
+        createShaderModule() { return { async getCompilationInfo() { return { messages: [] }; } }; },
+        async createComputePipelineAsync() { return { getBindGroupLayout() { return {}; } }; },
+        createBuffer({ size }) {
+          const buf = new ArrayBuffer(size);
+          new Uint32Array(buf).fill(0xffffffff);
+          return {
+            async mapAsync() {},
+            getMappedRange() { return buf; },
+            destroy() {},
+          };
+        },
+        createBindGroup() { return {}; },
+        createCommandEncoder() {
+          return {
+            beginComputePass() { return { setPipeline() {}, setBindGroup() {}, dispatchWorkgroups() {}, end() {} }; },
+            copyBufferToBuffer() {},
+            finish() { return {}; },
+          };
+        },
+        queue: {
+          writeBuffer() {},
+          submit() {},
+          async onSubmittedWorkDone() {},
+        },
+      });
+
+      // M4: mutating caller chunks/builtin during progress must not affect result or readback bounds.
+      const chunks = [3, 4];
+      const spec = { ...WGSL_BUILTINS.exp };
+      const res = await certify(makeMockDevice(), "", "exp", {
+        chunks,
+        stride: 1 << 14,
+        builtin: spec,
+        onProgress() {
+          chunks.push(5, 6);
+          spec.kind = "unjudged";
+          spec.boundLabel = "mutated";
+        },
+      });
+      if (JSON.stringify(res.chunksChecked) !== "[3,4]") throw new Error("chunks mutated: " + JSON.stringify(res.chunksChecked));
+      if (res.spec.kind !== "spec" || res.spec.bound !== WGSL_BUILTINS.exp.boundLabel) throw new Error("spec mutated");
+
+      // L6: aborting inside the final onProgress must reject with AbortError.
+      const controller = new AbortController();
+      let abortErr = null;
+      try {
+        await certify(makeMockDevice(), "", "exp", {
+          chunks: [3],
+          stride: 1 << 14,
+          signal: controller.signal,
+          onProgress(p) { if (p === 1) controller.abort(); },
+        });
+      } catch (e) { abortErr = e; }
+      if (!abortErr || abortErr.name !== "AbortError") throw new Error("expected AbortError: " + abortErr);
+    """
+    subprocess.run(["deno", "eval", probe], cwd=ROOT, check=True, capture_output=True, text=True)
+
+    # M3: exact integer power-of-two exp2(1.0) = 2.0 (0x40000000) allows 5 WGSL ULPs below (0x3ffffffb)
+    # and 4 WGSL ULPs above (0x40000002), rejecting 6 WGSL ULPs on either side (0x3ffffffa, 0x40000003).
+    exp2_probe = """
+      import { probeWitness, WGSL_BUILTINS } from "./web/certify.js";
+      const adapter = await navigator.gpu?.requestAdapter();
+      if (!adapter) Deno.exit(77);
+      const device = await adapter.requestDevice();
+      const library = await Deno.readTextFile("./generated/certmath.wgsl");
+      const out = {};
+      for (const hex of ["3ffffffa", "3ffffffb", "40000002", "40000003"]) {
+        const spec = { ...WGSL_BUILTINS.exp2, expr: `bitcast<f32>(0x${hex}u)` };
+        out[hex] = (await probeWitness(device, library, "exp2", spec, 0x3f800000)).failure;
+      }
+      device.destroy();
+      console.log(JSON.stringify(out));
+      Deno.exit(0);
+    """
+    got = json.loads(deno("eval", "--unstable-webgpu", exp2_probe))
+    assert got == {"3ffffffa": True, "3ffffffb": False, "40000002": False, "40000003": True}
 
 
 def test_interpreter_rejects_bad_shifts_and_constant_div_is_exact():
@@ -595,6 +883,10 @@ def test_interpreter_rejects_bad_shifts_and_constant_div_is_exact():
 
     with pytest.raises(ArithmeticError):
         evaluate(past_the_end, 1)
+
+    for bad_arg in (-1, 1 << 32, True):
+        with pytest.raises((TypeError, ValueError)):
+            evaluate(risky, bad_arg)
 
     for d in (3, 5, 12, 25, 323, 1000):
         @function(U32)

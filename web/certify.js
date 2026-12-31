@@ -37,6 +37,12 @@ const EXP = {
   domain: `${ULP_DOMAIN} && ay < 0x7f000000u`,
   fails: "half_ulps > 2u * u32(ceil(3.0 + 2.0 * abs(v))) + 1u",
 };
+// For exp2 at exact integer inputs, 2^v is an exact power of two with zero reference rounding
+// error and WGSL's ULP is the smaller gap below 2^v (1 half-ULP of ay's binade).
+const EXP2 = {
+  ...EXP,
+  fails: "half_ulps > select(2u * u32(ceil(3.0 + 2.0 * abs(v))) + 1u, u32(3.0 + 2.0 * abs(v)), v == trunc(v))",
+};
 const LOG = {
   kind: "spec",
   domainLabel: "0.5 <= x <= 2",
@@ -54,7 +60,7 @@ const SINE = {
 
 export const WGSL_BUILTINS = {
   exp: { expr: "exp(v)", ...EXP },
-  exp2: { expr: "exp2(v)", ...EXP },
+  exp2: { expr: "exp2(v)", ...EXP2 },
   log: { expr: "log(v)", ...LOG },
   log2: { expr: "log2(v)", ...LOG },
   sin: { expr: "sin(v)", ...SINE },
@@ -97,8 +103,13 @@ export const WGSL_BUILTINS = {
 };
 
 function normalizeSpec(builtin) {
-  if (!builtin) return null;
-  return typeof builtin === "string" ? { ...unjudged(builtin, "its definition"), boundLabel: "not judged" } : builtin;
+  if (builtin === null || builtin === undefined) return null;
+  if (typeof builtin === "string") {
+    const expr = builtin.trim();
+    if (!expr) throw new RangeError("builtin expression must be a non-empty string");
+    return { ...unjudged(expr, "its definition"), boundLabel: "not judged" };
+  }
+  return { ...builtin };
 }
 
 const COMPARE_FUNCTIONS = `
@@ -313,17 +324,22 @@ export async function certify(device, library, name, {
     throw new RangeError("stride must be a power of two up to 2^14");
   }
   const activeChunks = chunkIndices === null || chunkIndices === undefined
-    ? Array.from({ length: 16 }, (_, i) => i) : chunkIndices;
+    ? Array.from({ length: 16 }, (_, i) => i)
+    : (Array.isArray(chunkIndices) ? Array.from(chunkIndices) : chunkIndices);
   if (!Array.isArray(activeChunks) || activeChunks.length === 0 ||
-      // Array.from, because every() and some() skip the holes of a sparse array
-      !Array.from(activeChunks).every((c) => Number.isInteger(c) && c >= 0 && c <= 15) ||
+      // Array.from above materialized holes as undefined so every() checks all slots
+      !activeChunks.every((c) => Number.isInteger(c) && c >= 0 && c <= 15) ||
       new Set(activeChunks).size !== activeChunks.length) {
     throw new RangeError("chunks must be a non-empty list of distinct integers in [0, 15]");
   }
-  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+  const spec = normalizeSpec(builtin);
+  const checkAborted = () => {
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+  };
+  checkAborted();
 
   device.pushErrorScope("validation");
-  const module = device.createShaderModule({ code: shader(library, name, builtin) });
+  const module = device.createShaderModule({ code: shader(library, name, spec) });
   const pipeline = await device.createComputePipelineAsync({
     layout: "auto", compute: { module, entryPoint: "main" },
   }).catch((e) => e);
@@ -333,6 +349,7 @@ export async function certify(device, library, name, {
     throw new Error([`${name}: ${invalid?.message ?? pipeline.message}`,
       ...(info?.messages ?? []).map((m) => `${m.lineNum}: ${m.message}`)].join("\n"));
   }
+  checkAborted();
 
   const slotBytes = SLOT_COUNT * 4;
   const usage = GPUBufferUsage;
@@ -377,6 +394,7 @@ export async function certify(device, library, name, {
         if (done === perChunk) encoder.copyBufferToBuffer(total, 0, read, idx * slotBytes, slotBytes);
         device.queue.submit([encoder.finish()]);
         await device.queue.onSubmittedWorkDone();
+        checkAborted();
         const elapsed = Math.max(1, performance.now() - dispatchStart);
         if (!calibrated && count === batchSize) {
           const desired = Math.floor(count * (targetBatchMs / elapsed));
@@ -385,9 +403,11 @@ export async function certify(device, library, name, {
         }
       }
       onProgress?.((idx + 1) / activeChunks.length);
+      checkAborted();
     }
 
     await read.mapAsync(GPUMapMode.READ);
+    checkAborted();
     const words = new Uint32Array(read.getMappedRange().slice(0));
     const seconds = (performance.now() - start) / 1000;
 
@@ -403,17 +423,20 @@ export async function certify(device, library, name, {
       stride,
       seconds,
     };
-    const spec = normalizeSpec(builtin);
     if (!spec) return result;
 
     const judged = spec.kind !== "unjudged";
     const witnesses = {};
     if (first(14) !== NONE) {
+      checkAborted();
       witnesses.nonfinite = await witness(device, library, name, spec, first(14), "nonfinite", NORMAL);
+      checkAborted();
     }
     if (first(15) !== NONE) {
+      checkAborted();
       const key = spec.kind === "spec" ? "specViolation" : "anomaly";
       witnesses[key] = await witness(device, library, name, spec, first(15), key, spec.domainLabel);
+      checkAborted();
     }
     return {
       ...result,

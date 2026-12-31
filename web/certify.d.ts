@@ -30,8 +30,15 @@ export interface BuiltinSpec {
   fails: string;
 }
 
+export type WgslBuiltinName =
+  | "exp" | "exp2" | "log" | "log2" | "sin" | "cos" | "tan"
+  | "asin" | "acos" | "atan" | "sinh" | "cosh" | "tanh"
+  | "asinh" | "acosh" | "atanh" | "sqrt" | "rsqrt";
+
 /** The WGSL built-ins with a certmath counterpart, by certmath name. */
-export declare const WGSL_BUILTINS: Readonly<Record<string, BuiltinSpec>>;
+export declare const WGSL_BUILTINS: Readonly<Record<WgslBuiltinName, BuiltinSpec>> & {
+  readonly [name: string]: BuiltinSpec | undefined;
+};
 
 export interface Probe {
   xHex: string;

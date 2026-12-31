@@ -60,16 +60,23 @@ fn canonical_nan_across_all_40_functions() {
 /// The vectors every port is checked against. They are in the repository but not in the published crate.
 #[test]
 fn shared_conformance_vectors() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/evidence/conformance_vectors.json");
-    let text = match std::fs::read_to_string(path) {
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let path = manifest_dir.join("evidence/conformance_vectors.json");
+    let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            eprintln!("skipped: no {path}, as in the published crate");
+            assert!(
+                !manifest_dir.join("certmath").is_dir(),
+                "missing conformance vectors inside repository checkout: {}",
+                path.display()
+            );
+            eprintln!("skipped: no {}, as in the published crate", path.display());
             return;
         }
-        Err(error) => panic!("{path}: {error}"),
+        Err(error) => panic!("{}: {error}", path.display()),
     };
-    assert!(text.contains("\"certmath.conformance.v1\""));
+    assert!(text.contains("\"schema\": \"certmath.conformance.v1\""));
+    let is_hex8 = |s: &str| s.len() == 8 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
     for (name, f) in FUNCTIONS {
         // One line per function: "name": "x:y x:y ..."
         let key = format!("\"{name}\": \"");
@@ -77,8 +84,10 @@ fn shared_conformance_vectors() {
         let line = &text[start..start + text[start..].find('"').unwrap()];
         let mut checked = 0;
         for pair in line.split(' ') {
-            let (x, y) = pair.split_once(':').unwrap();
-            let (x, y) = (u32::from_str_radix(x, 16).unwrap(), u32::from_str_radix(y, 16).unwrap());
+            let (x_str, y_str) = pair.split_once(':').unwrap_or_else(|| panic!("{name}: malformed pair {pair:?}"));
+            assert!(is_hex8(x_str) && is_hex8(y_str), "{name}: invalid hex token in {pair:?}");
+            let x = u32::from_str_radix(x_str, 16).unwrap();
+            let y = u32::from_str_radix(y_str, 16).unwrap();
             assert_eq!(f(x), y, "{name}({x:#010x})");
             checked += 1;
         }

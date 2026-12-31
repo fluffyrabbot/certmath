@@ -100,15 +100,33 @@ HARD = {
 }
 
 
+# Exact final-constant transitions for periodic or pole-bearing ranges where naive binary search
+# across [0, 2^127) is not monotonic.
+ANALYTIC_SATURATION = {
+    ("sinpi", 0): (0x4AFFFFFF, 0x4B000000),
+    ("sinpi", SIGN): (0xCAFFFFFF, 0xCB000000),
+    ("cospi", 0): (0x4B7FFFFF, 0x4B800000),
+    ("cospi", SIGN): (0xCB7FFFFF, 0xCB800000),
+    ("lgamma", SIGN): (0xCAFFFFFF, 0xCB000000),
+    ("digamma", SIGN): (0xCAFFFFFF, 0xCB000000),
+}
+
+
 def saturation(fn, sign: int) -> tuple[int, ...]:
     """The last input before a function's final constant value (zero, one, infinity, NaN...) and the first at it."""
+    name = fn.name.removeprefix("certmath_").removesuffix("_bits")
     final = evaluate(fn, sign | 0x7F7FFFFF)
-    if evaluate(fn, sign | 0x7F000000) != final:
+    if (name, sign) in ANALYTIC_SATURATION:
+        low, high = ANALYTIC_SATURATION[(name, sign)]
+        assert evaluate(fn, low) != final and evaluate(fn, high) == final, (name, hex(low), hex(high))
+        return low, high
+    if evaluate(fn, sign | 0x7F000000) != final or evaluate(fn, sign | 0) == final:
         return ()
     low, high = 0, 0x7F000000
     while high - low > 1:
         middle = (low + high) // 2
         low, high = (low, middle) if evaluate(fn, sign | middle) == final else (middle, high)
+    assert evaluate(fn, sign | low) != final and evaluate(fn, sign | high) == final, (name, hex(sign | low), hex(sign | high))
     return sign | low, sign | high
 
 

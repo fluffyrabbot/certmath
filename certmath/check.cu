@@ -5,7 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include "certmath.h"
+#include <certmath.h>
 
 #ifdef __CUDACC__
 #define DEVICE __device__

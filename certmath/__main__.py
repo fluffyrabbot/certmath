@@ -31,7 +31,10 @@ ROOT = HERE.parent
 IN_CHECKOUT = GENERATED.is_dir() and (ROOT / "web" / "certify.js").is_file()
 SCHEMA = "certmath.certs.v1"
 FINGERPRINT = "certmath.mix32-sum64.v1"          # defined in SPECIFICATION.md
+HEX8 = re.compile(r"[0-9a-f]{8}")
 HEX16 = re.compile(r"[0-9a-f]{16}")
+ENV_KEYS = frozenset({"platform", "arch", "compiler", "python", "mpmath"})
+WEB_DEPS = ("certify.js", "certify.d.ts")
 
 
 class CertsError(ValueError):
@@ -85,6 +88,9 @@ def is_valid_cert(fn, cert: object, expected_prover: str | None = None) -> bool:
     digest = cert.get("digest")
     if not isinstance(digest, str) or not HEX16.fullmatch(digest):
         return False
+    env_id = cert.get("environment")
+    if not isinstance(env_id, str) or not HEX8.fullmatch(env_id):
+        return False
     return add(chunks) == digest
 
 
@@ -102,10 +108,18 @@ def _unique_keys(pairs: list[tuple[str, object]]) -> dict:
     return out
 
 
+def _reject_nonstandard_json(token: str) -> None:
+    raise CertsError(f"certs.json contains nonstandard JSON constant: {token}")
+
+
+def _env_key(env: dict[str, str]) -> str:
+    return hashlib.sha256(json.dumps(env, sort_keys=True).encode()).hexdigest()[:8]
+
+
 def read_certs(text: str) -> tuple[dict, dict]:
     """(entries by function, prover environments by id) of a certs.json, or CertsError. Entries are not judged."""
     try:
-        raw = json.loads(text, object_pairs_hook=_unique_keys)
+        raw = json.loads(text, object_pairs_hook=_unique_keys, parse_constant=_reject_nonstandard_json)
     except json.JSONDecodeError as error:
         raise CertsError(f"certs.json is not JSON: {error}") from error
     meta = raw.pop("_meta", None) if isinstance(raw, dict) else None
@@ -113,6 +127,12 @@ def read_certs(text: str) -> tuple[dict, dict]:
         raise CertsError(f"certs.json is not {SCHEMA} with {FINGERPRINT} fingerprints")
     if set(meta) != {"schema", "fingerprint", "environments"} or not isinstance(meta["environments"], dict):
         raise CertsError("certs.json has a malformed _meta")
+    for env_id, env in meta["environments"].items():
+        if (not isinstance(env_id, str) or not HEX8.fullmatch(env_id)
+                or not isinstance(env, dict) or set(env) != ENV_KEYS
+                or not all(isinstance(v, str) and bool(v.strip()) for v in env.values())
+                or _env_key(env) != env_id):
+            raise CertsError(f"certs.json has a malformed environment entry: {env_id!r}")
     unexpected = set(raw) - {short(fn) for fn in FUNCTIONS}
     if unexpected:
         raise CertsError(f"certs.json has entries for unknown functions: {', '.join(sorted(unexpected))}")
@@ -231,6 +251,14 @@ def _check(root: Path | None) -> int:
         folder = root / "generated"
         stale = [f for f, text in outputs(valid).items()
                  if not (folder / f).exists() or (folder / f).read_text(encoding="utf-8") != text]
+        web_dir = root / "web"
+        for wf in WEB_DEPS:
+            wp = web_dir / wf
+            if root != ROOT:
+                if not wp.exists() or wp.read_text(encoding="utf-8") != _data("web", wf):
+                    stale.append(f"web/{wf}")
+            elif not wp.exists():
+                stale.append(f"web/{wf}")
     unproven = [short(fn) for fn in FUNCTIONS if short(fn) not in valid]
     if stale:
         print("run generate:", *stale)
@@ -243,20 +271,29 @@ def _generate(root: Path, certs: dict) -> None:
     for file, text in outputs(certs).items():
         _write(root / "generated" / file, text)
     if root != ROOT:                             # index.js and index.d.ts refer to these
-        for file in ("certify.js", "certify.d.ts"):
+        for file in WEB_DEPS:
             _write(root / "web" / file, _data("web", file))
 
 
 def _prove(root: Path, names: list[str], step: int, threads: int) -> int:
-    try:
-        valid, environments = _judged(_certs_text(root) or "")
-    except CertsError as error:
-        print(f"starting from no certificates: {error}", file=sys.stderr)
-        valid, environments = {}, {}
+    certs_path = root / "certs.json"
+    if certs_path.exists():
+        try:
+            valid, environments = _judged(certs_path.read_text(encoding="utf-8"))
+        except CertsError as error:
+            print(f"refusing to overwrite malformed {certs_path}: {error}", file=sys.stderr)
+            return 1
+    else:
+        try:
+            fallback = _certs_text(root)
+            valid, environments = _judged(fallback) if fallback is not None else ({}, {})
+        except CertsError as error:
+            print(f"starting from no certificates: {error}", file=sys.stderr)
+            valid, environments = {}, {}
     _generate(root, valid)
     failed = False
     prover_sha, here = prover_hash(), environment()
-    key = hashlib.sha256(json.dumps(here, sort_keys=True).encode()).hexdigest()[:8]
+    key = _env_key(here)
     environments[key] = here
     selected = [fn for fn in FUNCTIONS if not names or short(fn) in names]
     with tempfile.TemporaryDirectory() as tmp:

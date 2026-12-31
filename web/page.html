@@ -148,8 +148,8 @@ function renderJudgedColumn(cell, name, got) {
   } else {
     // Only an explicit WGSL bound can earn a green verdict.
     cell.className = s.kind === "spec" ? "good" : "";
-    cell.textContent = s.kind === "spec" ? "within the WGSL bound" : "no anomalies found";
-    if (s.differ > 0) cell.textContent += ` (at most ${count(s.worst)} ULP off)`;
+    cell.textContent = s.kind === "spec" ? "no WGSL violations detected" : "no anomalies found";
+    if (s.differ > 0) cell.textContent += ` (at most ${count(s.worst)} float steps off)`;
   }
   const note = document.createElement("span");
   note.className = "sub";
@@ -166,7 +166,7 @@ function renderFullColumn(cell, got) {
     return;
   }
   parts.push(`${fmtPct(got.differ, got.compared)} differ`);
-  if (got.worst > 0) parts.push(`finite max ${count(got.worst)} ULP`);
+  if (got.worst > 0) parts.push(`finite max ${count(got.worst)} float steps`);
   if (got.nonfinite > 0) parts.push(`${count(got.nonfinite)} NaN/Inf`);
   if (got.flushed > 0) parts.push(`${count(got.flushed)} lowest-binade FTZ`);
   if (got.wrongSign > 0) parts.push(`${count(got.wrongSign)} wrong-sign`);
@@ -349,7 +349,11 @@ async function check() {
     }
 
     if (report.status === "running") {
-      report.status = (refMismatches || fnErrors) ? "completed_with_failures" : "completed";
+      if (controller.signal.aborted && !deviceLostReason) {
+        report.status = "cancelled";
+      } else {
+        report.status = (refMismatches || fnErrors) ? "completed_with_failures" : "completed";
+      }
     }
     const label = [report.adapter.vendor, report.adapter.architecture, report.adapter.description]
       .filter(Boolean).join(" ");

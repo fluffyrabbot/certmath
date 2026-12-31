@@ -178,7 +178,7 @@ def apply(op: str, ty: str, args: tuple[Node, ...], v: list[int]) -> int:
     """The meaning of every operation except `lookup` and `call`."""
     if op in ("shl", "shr"):
         width = 64 if ty == U64 else 32
-        if v[1] >= width:
+        if not (0 <= v[1] < width):
             raise ArithmeticError(f"shift of a {ty} by {v[1]}")
         return (v[0] << v[1]) & _MASK[ty] if op == "shl" else v[0] >> v[1]
     if op == "mulhi":
@@ -199,7 +199,16 @@ def apply(op: str, ty: str, args: tuple[Node, ...], v: list[int]) -> int:
 
 def evaluate(fn: Function, *args: int) -> int:
     """Run a function on plain integers. Slow, and the definition the targets must match."""
-    env = {id(p): a for p, a in zip(fn.params, args, strict=True)}
+    env = {}
+    for p, a in zip(fn.params, args, strict=True):
+        if p.ty == BOOL:
+            if type(a) not in (int, bool) or not (0 <= int(a) <= 1):
+                raise ValueError(f"{fn.name}: invalid {p.ty} argument {a!r}")
+            env[id(p)] = int(a)
+        else:
+            if type(a) is not int or not (0 <= a <= _MASK[p.ty]):
+                raise ValueError(f"{fn.name}: invalid {p.ty} argument {a!r}")
+            env[id(p)] = a
     for n in topological(fn.body):
         v = [env[id(a)] for a in n.args]
         if n.op == "param":
@@ -209,7 +218,7 @@ def evaluate(fn: Function, *args: int) -> int:
         elif n.op == "call":
             env[id(n)] = evaluate(n.aux, *v)
         elif n.op == "lookup":
-            if v[0] >= len(n.aux.values):
+            if not (0 <= v[0] < len(n.aux.values)):
                 raise ArithmeticError(f"{fn.name}: {n.aux.name}[{v[0]}]")
             env[id(n)] = n.aux.values[v[0]]
         else:

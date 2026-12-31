@@ -73,7 +73,9 @@ guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeComman
 let opts = MTLCompileOptions()
 if #available(macOS 15.0, *) { opts.mathMode = .fast }
 let library = try device.makeLibrary(source: String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8), options: opts)
-let step = UInt32(CommandLine.arguments[2])!
+guard let step = UInt32(CommandLine.arguments[2]), step >= 1, step <= (1 << 14), (step & (step - 1)) == 0 else {
+    exit(2)
+}
 for name in CommandLine.arguments[3...] {
     let state = try device.makeComputePipelineState(function: library.makeFunction(name: "digest_" + name)!)
     let total = device.makeBuffer(length: 8, options: .storageModeShared)!
@@ -174,11 +176,17 @@ def metal(names, step, tmp):
     return _output(_run(tmp / "run", tmp / "kernels.metal", step, *names))
 
 
-def wgsl(names, step, tmp):
+def wgsl_with_stderr(names, step) -> tuple[str | None, str]:
+    validate_port_step("wgsl", step)
     if not shutil.which("deno"):
-        return None
-    return _output(_run("deno", "run", "--unstable-webgpu", "--allow-read", WEB / "certify_deno.js",
-                       GENERATED / "certmath.wgsl", step, *names))
+        return None, ""
+    done = _run("deno", "run", "--unstable-webgpu", "--allow-read", WEB / "certify_deno.js",
+                GENERATED / "certmath.wgsl", step, *names)
+    return _output(done), done.stderr
+
+
+def wgsl(names, step, tmp):
+    return wgsl_with_stderr(names, step)[0]
 
 
 def cuda(names, step, tmp):
@@ -201,15 +209,29 @@ def _harness(names, step, tmp, *compiler):
 
 PORTS = {"c": c, "rust": rust, "swift": swift, "metal": metal, "wgsl": wgsl, "cuda": cuda,
          "cuda_harness_on_cpu": cuda_harness_on_cpu}
+MAX_STEP = {
+    "c": 1 << 28, "rust": 1 << 28, "swift": 1 << 28,
+    "metal": 1 << 14, "wgsl": 1 << 14, "cuda": 1 << 14, "cuda_harness_on_cpu": 1 << 14,
+}
+
+
+def validate_port_step(port: str, step: int) -> None:
+    if port not in PORTS:
+        raise ValueError(f"unknown port: {port!r}")
+    limit = MAX_STEP[port]
+    if type(step) is not int or step < 1 or step > limit or (step & (step - 1)) != 0:
+        raise ValueError(f"step for {port} must be a power of two in [1, {limit}], got {step!r}")
 
 
 def run(port: str, names: list[str], step: int) -> str | None:
+    validate_port_step(port, step)
     with tempfile.TemporaryDirectory() as tmp:
         return PORTS[port](names, step, Path(tmp))
 
 
 def c_chunks(names: list[str], step: int) -> dict[str, list[str]]:
     """The 16 chunk fingerprints of each function from the C port."""
+    validate_port_step("c", step)
     with tempfile.TemporaryDirectory() as tmp:
         return _c_chunks(names, step, Path(tmp))
 

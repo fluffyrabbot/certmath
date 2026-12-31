@@ -65,18 +65,36 @@ def version(*command: str, line: int = 0) -> str | None:
     return text.strip().splitlines()[line].strip() if code == 0 and text.strip() else None
 
 
+def _parse_report(port: str, report: str, step: int) -> dict:
+    out = {}
+    for line in report.splitlines():
+        name, digest, seconds, *chunks = line.split()
+        out[name] = {"digest": digest, "seconds": float(seconds), "chunks": chunks}
+        verdict = "" if step > 1 else "  matches" if (
+            name in CERTS and digest == CERTS[name]["digest"] and chunks == CERTS[name]["chunks"]
+        ) else "  DIFFERS"
+        print(f"{port:5} {name:12} {digest} {seconds:>8} s{verdict}", flush=True)
+    return out
+
+
 def check(port: str, step: int) -> dict:
     """Fingerprints, seconds and per-sixteenth fingerprints of every function."""
     report = ports.run(port, NAMES, step)
     if report is None:
         raise RuntimeError(f"{port}: this machine lacks the toolchain or the device")
-    out = {}
-    for line in report.splitlines():
-        name, digest, seconds, *chunks = line.split()
-        out[name] = {"digest": digest, "seconds": float(seconds), "chunks": chunks}
-        verdict = "" if step > 1 else "  matches" if digest == CERTS[name]["digest"] else "  DIFFERS"
-        print(f"{port:5} {name:12} {digest} {seconds:>8} s{verdict}", flush=True)
-    return out
+    return _parse_report(port, report, step)
+
+
+def check_wgsl_with_adapter(step: int) -> tuple[dict, str]:
+    """Run the WGSL sweep and bind the reported adapter to that exact Deno process."""
+    report, stderr = ports.wgsl_with_stderr(NAMES, step)
+    if report is None:
+        raise RuntimeError("wgsl: this machine lacks the toolchain or the device")
+    found = re.search(r"adapter: (.*)", stderr)
+    sweep_adapter = found[1] if found else "none: " + " ".join(stderr.split())[-300:]
+    if not is_nvidia(sweep_adapter):
+        raise RuntimeError(f"wgsl sweep ran on non-NVIDIA or fallback adapter: {sweep_adapter}")
+    return _parse_report("wgsl", report, step), sweep_adapter
 
 
 def adapter() -> str:
@@ -86,7 +104,14 @@ def adapter() -> str:
     return found[1] if found else "none: " + " ".join(text.split())[-300:]
 
 
-def is_nvidia(adapter: str) -> bool:
+def is_nvidia(adapter: object) -> bool:
+    if not isinstance(adapter, str):
+        return False
+    lower = adapter.lower()
+    if "fallback false" not in lower or "fallback true" in lower:
+        return False
+    if any(token in lower for token in ("swiftshader", "llvmpipe", "lavapipe", "software", "microsoft basic render")):
+        return False
     return "NVIDIA" in adapter or adapter.startswith("vendor 4318")
 
 
@@ -117,6 +142,10 @@ def main() -> int:
     ap.add_argument("--verify", type=Path, metavar="DIR")
     ap.add_argument("--require-wgsl", action="store_true", help="fail unless WebGPU was checked on the GPU as well")
     a = ap.parse_args()
+    if a.smoke and a.verify:
+        ap.error("--smoke cannot be combined with --verify")
+    if a.smoke and a.require_wgsl:
+        ap.error("--smoke does not exercise WebGPU and cannot be combined with --require-wgsl")
     if a.verify:
         return verify(json.loads((a.verify / "nvidia.json").read_text()), a.require_wgsl)
     code, gpu = shell("nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader")
@@ -153,7 +182,9 @@ def main() -> int:
         print("WebGPU adapter:", result["adapter"], flush=True)
         if is_nvidia(result["adapter"]):
             try:
-                result["wgsl"] = check("wgsl", 1)
+                wgsl_data, sweep_adapter = check_wgsl_with_adapter(1)
+                result["adapter"] = sweep_adapter
+                result["wgsl"] = wgsl_data
                 result["mode"] = DUAL
             except RuntimeError as error:
                 result["wgsl_error"] = str(error)[-2000:]
@@ -166,6 +197,8 @@ def main() -> int:
     if a.require_wgsl and result["mode"] != DUAL:
         print(f"--require-wgsl: this run covered only {result['mode']}", file=sys.stderr)
         return 1
+    if result["step"] == 1:
+        return verify(result, require_wgsl=a.require_wgsl)
     return 0
 
 
@@ -175,6 +208,9 @@ def verify(result: dict, require_wgsl: bool = False) -> int:
         print("invalid report payload", file=sys.stderr)
         return 1
     gpu = result.get("gpu")
+    if gpu is not None and (not isinstance(gpu, str) or not gpu.strip()):
+        print(f"invalid gpu field: {gpu!r}", file=sys.stderr)
+        return 1
     step = result.get("step")
     if type(step) is not int or step < 1 or step > (1 << 14) or (step & (step - 1)):
         print(f"invalid step: {step!r}", file=sys.stderr)
@@ -185,12 +221,21 @@ def verify(result: dict, require_wgsl: bool = False) -> int:
     if not gpu and step != SAMPLE:
         print(f"CPU simulation must use step={SAMPLE}, got step={step}", file=sys.stderr)
         return 1
+    if not gpu and "wgsl" in result:
+        print("CPU simulation cannot include wgsl results", file=sys.stderr)
+        return 1
+    if "wgsl" in result and "wgsl_error" in result:
+        print("contradictory report: both wgsl and wgsl_error are present", file=sys.stderr)
+        return 1
     if not isinstance(result.get("cuda"), dict):
         print("missing required cuda results", file=sys.stderr)
         return 1
     mode = SIMULATION if not gpu else DUAL if "wgsl" in result else CUDA_ONLY
     if result.get("mode") != mode:
         print(f"the report calls itself {result.get('mode')!r}, but its contents are {mode!r}", file=sys.stderr)
+        return 1
+    if mode == DUAL and not is_nvidia(result.get("adapter")):
+        print(f"dual mode requires a non-fallback NVIDIA WebGPU adapter, got {result.get('adapter')!r}", file=sys.stderr)
         return 1
     if require_wgsl and mode != DUAL:
         print(f"--require-wgsl: the report covers only {mode}", file=sys.stderr)
