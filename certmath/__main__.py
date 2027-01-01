@@ -55,12 +55,14 @@ def target_hashes(fn) -> dict[str, str]:
     return {t.file: hashlib.sha256(render_code_only(t, [fn]).encode()).hexdigest() for t in TARGETS}
 
 
-def prover_hash() -> str:
+def prover_hash(*, prover_c: bytes | None = None) -> str:
     """Identifies the exact prover sources (`prove.c` and `prove.py`), whatever line endings git gave them."""
     h = hashlib.sha256()
-    for name in ("prove.c", "prove.py"):
+    if prover_c is None:
+        prover_c = (HERE / "prove.c").read_bytes()
+    for name, data in (("prove.c", prover_c), ("prove.py", (HERE / "prove.py").read_bytes())):
         h.update(name.encode() + b"\0")
-        h.update((HERE / name).read_bytes().replace(b"\r\n", b"\n") + b"\0")
+        h.update(data.replace(b"\r\n", b"\n") + b"\0")
     return h.hexdigest()
 
 
@@ -292,18 +294,19 @@ def _prove(root: Path, names: list[str], step: int, threads: int) -> int:
             valid, environments = {}, {}
     _generate(root, valid)
     failed = False
-    prover_sha, here = prover_hash(), environment()
+    prover_c = (HERE / "prove.c").read_bytes()
+    prover_sha, here = prover_hash(prover_c=prover_c), environment()
     key = _env_key(here)
     environments[key] = here
-    selected = [fn for fn in FUNCTIONS if not names or short(fn) in names]
+    selected = [(fn, target_hashes(fn)) for fn in FUNCTIONS if not names or short(fn) in names]
     with tempfile.TemporaryDirectory() as tmp:
-        binary = build(tmp, root / "generated")
+        binary = build(tmp, prover_c=prover_c)
         pool = ProcessPoolExecutor(max_workers=threads) if threads > 1 else None
         try:
-            for fn in selected:
+            for fn, targets in selected:
                 name = short(fn)
                 result = prove(name, step, threads, binary, pool=pool)
-                cert = {"source": source(fn), "targets": target_hashes(fn), "prover": prover_sha,
+                cert = {"source": targets[C.file], "targets": targets, "prover": prover_sha,
                         "environment": key, **result}
                 is_bad = cert["wrong"] > 0
                 failed |= is_bad

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import decimal
+from fractions import Fraction
 from functools import cache
 import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import re
@@ -20,9 +22,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from certmath import __main__ as cli, ports  # noqa: E402
+from certmath import __main__ as cli, ports, prove as prover  # noqa: E402
 from certmath.__main__ import GENERATED, certificates, is_valid_cert, outputs, prover_hash, short  # noqa: E402
-from certmath.emit import C, SWIFT, render_code_only  # noqa: E402
+from certmath.emit import C, SWIFT, render, render_code_only, render_subset  # noqa: E402
 from certmath.functions import FUNCTIONS  # noqa: E402
 from certmath.ir import U32, Table, const, evaluate, function, lookup, select  # noqa: E402
 from certmath.prove import exact, validate_step_and_threads  # noqa: E402
@@ -30,6 +32,7 @@ from certmath.prove import exact, validate_step_and_threads  # noqa: E402
 NAMES = [short(fn) for fn in FUNCTIONS]
 BY_NAME = dict(zip(NAMES, FUNCTIONS))
 STEP = 1 << 14
+C_COMPILERS = (("cc", "-std=c99"), ("c++", "-x", "c++", "-std=c++11"))
 NAN, INF, NEG = 0x7FC00000, 0x7F800000, 0x80000000
 SOFTWARE_ADAPTER_TOKENS = (
     "fallback true", "swiftshader", "llvmpipe", "lavapipe", "software", "microsoft basic render",
@@ -251,6 +254,141 @@ def test_interpreter_gives_the_same_bits_as_c():
         assert f"{d1 & 0xFFFFFFFF:08x}{d0 & 0xFFFFFFFF:08x}" == want, name
 
 
+@pytest.fixture(scope="module")
+def prover_binary(tmp_path_factory):
+    source = tmp_path_factory.mktemp("prover-source")
+    shutil.copy2(prover.HERE / "prove.c", source / "prove.c")
+    (source / "certmath.h").write_text('#error "shadowed"\n')
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(prover, "HERE", source)
+        patch.setattr(prover, "GENERATED", source)
+        return prover.build(str(tmp_path_factory.mktemp("prover-build")))
+
+
+def test_prover_build_ignores_sibling_and_generated_headers(prover_binary):
+    snapshot = Path(prover_binary).parent
+    assert (snapshot / "certmath.h").read_text() == render(C, FUNCTIONS)
+    assert (snapshot / "prove.c").read_bytes() == (prover.HERE / "prove.c").read_bytes()
+
+
+def test_prover_fails_on_stdout_write_error(prover_binary):
+    with (prover.HERE / "prove.c").open("rb") as read_only:
+        done = subprocess.run([prover_binary, "exp", "0", "1", str(1 << 28)], stdout=read_only)
+    assert done.returncode == 5
+
+
+def test_prover_settles_exp2_underflow_midpoint(prover_binary, monkeypatch):
+    step = 1 << 17                               # largest stride that hits -150.0
+    run = subprocess.run([prover_binary, "exp2", "12", "1", str(step)], capture_output=True, text=True, check=True)
+    assert "near c3160000 00000000" in run.stdout.splitlines()
+    settled = {}
+
+    def track(name, x):
+        settled[name, x] = exact(name, x)
+        return settled[name, x]
+
+    monkeypatch.setattr(prover, "exact", track)
+    result = prover.prove("exp2", step, threads=3, binary=prover_binary)
+    assert settled["exp2", 0xC3160000] == 0
+    assert result["inputs"] == (1 << 32) // step and result["wrong"] == 0
+    assert result["settled_exactly"] == len(settled)
+
+
+def test_prover_rejects_corrupt_or_incomplete_transcripts():
+    near = b"near 30000000 3f800000\n"
+    bad = b"bad 31000000 00000000 3f800000\n"
+    summary = b"digest 3 0123456789abcdef 16 1 1\n"
+    valid = near + bad + summary
+
+    def parse(data):
+        return prover._read_chunks(io.BytesIO(data), "exp", 3, 1, 1 << 24, None, None)
+
+    assert parse(valid) == [prover.Chunk("0123456789abcdef", 16, 1, 1)]
+    for broken in (
+        b"", near + bad, valid[:-1], valid[:-3], valid + summary, valid + b"\n",
+        valid + b"badd 32000000 00000000 3f800000\n", valid + b"x" * 100,
+        valid.replace(b"near ", b"near 00000000 "), valid.replace(b"bad ", b"bad 00 "),
+        valid.replace(b"30000000", b"3000000g"), valid.replace(b"3f800000", b"3f80000"),
+        valid.replace(b"00000000", b"0x000000"), valid.replace(b"abcdef", b"abcde!"),
+        valid.replace(b"abcdef", b"abcde"), valid.replace(b" 16 ", b" +16 "),
+        valid.replace(b" 16 ", b" 15 "), valid.replace(b" 16 ", b" 17 "),
+        valid.replace(b"digest 3", b"digest 4"), valid.replace(b"digest 3", b"digest 16"),
+        valid.replace(b"30000000", b"20000000"), valid.replace(b"31000000", b"41000000"),
+        valid.replace(b"30000000", b"30000001"), near + near + bad + summary,
+        bad + near + summary, near + summary + bad, valid + near,
+        bad + summary, near + summary, valid.replace(b" 1 1\n", b" 0 1\n"),
+        valid.replace(b" 1 1\n", b" 1 0\n"), valid.replace(b" 1 1\n", b" 2 1\n"),
+        valid.replace(b" 1 1\n", b" 1 2\n"), valid.replace(b" 1 1\n", b" 1 1 0\n"),
+    ):
+        with pytest.raises(RuntimeError):
+            parse(broken)
+
+
+def test_prover_counts_hidden_failures_and_c_port_rejects_them(tmp_path, monkeypatch):
+    worker = tmp_path / "worker"
+    monkeypatch.setattr(ports, "build", lambda _: str(worker))
+    step = 1 << 24
+    records = "".join(f"bad {i * step:08x} 00000000 3f800000\n" for i in range(8))
+    summaries = "".join(f"digest {c} {c:016x} 16 {16 if c == 0 else 0} 0\n" for c in range(16))
+
+    def emit(text, status=0):
+        worker.write_text(f"#!/bin/sh\ncat <<'END'\n{text}END\nexit {status}\n")
+        worker.chmod(0o700)
+
+    emit(records + summaries)
+    result = prover.prove("exp", step, threads=16, binary=str(worker))
+    assert result["wrong"] == 16 and result["inputs"] == 256
+    assert result["examples"] == [f"{i * step:08x}" for i in range(8)]
+    with pytest.raises(RuntimeError, match="16 bad outputs"):
+        ports.c_chunks(["exp"], step)
+    clean = summaries.replace("16 16 0", "16 0 0")
+    for broken in ("unknown x y\n" + clean, clean + "digest 0 broken\n", summaries,
+                   records + summaries.replace("16 16 0", "16 17 0"),
+                   records + "bad 08000000 00000000 3f800000\n" + summaries):
+        emit(broken)
+        with pytest.raises(RuntimeError):
+            ports.c_chunks(["exp"], step)
+        with pytest.raises(RuntimeError):
+            prover.prove("exp", step, threads=16, binary=str(worker))
+    emit(clean, status=5)
+    with pytest.raises(subprocess.CalledProcessError):
+        prover.prove("exp", step, threads=16, binary=str(worker))
+
+
+def test_prover_settles_near_incrementally_and_counts_every_mismatch(monkeypatch):
+    # These large positive integers all give exp2(x) = +inf after rounding.
+    step, threads = 1 << 17, 2
+    total = 2 * (4 * threads * prover.NEAR_BATCH) + 1
+    settled = 0
+
+    def track(name, x):
+        nonlocal settled
+        settled += 1
+        return exact(name, x)
+
+    def screen(binary, name, first, count, stride, *, on_near, examples):
+        lines = []
+        for c in range(first, first + count):
+            near = total if c == 5 else 0
+            lines.extend(f"near {(c << 28) + i * stride:08x} 00000000\n" for i in range(near))
+            lines.append(f"digest {c} {c:016x} 2048 0 {near}\n")
+        result = prover._read_chunks(io.BytesIO("".join(lines).encode()), name, first, count, stride, on_near, examples)
+        if first == 4:
+            assert settled == total - 1           # full batches are done, one input remains
+        return result
+
+    class LocalPool:
+        @staticmethod
+        def map(fn, tasks):
+            return map(fn, tasks)
+
+    monkeypatch.setattr(prover, "run_chunks", screen)
+    monkeypatch.setattr(prover, "exact", track)
+    result = prover.prove("exp2", step, threads, binary="unused", pool=LocalPool())
+    assert settled == result["settled_exactly"] == result["wrong"] == total
+    assert result["examples"] == [f"{0x50000000 + i * step:08x}" for i in range(8)]
+
+
 @pytest.mark.parametrize("by", ["+ 1", "- 1"])
 def test_prover_rejects_every_answer_that_is_off_by_one(by, tmp_path):
     wrong = "".join(f"static uint32_t wrong_{n}(uint32_t x) {{ return certmath_{n}_bits(x) {by}; }}\n"
@@ -258,11 +396,13 @@ def test_prover_rejects_every_answer_that_is_off_by_one(by, tmp_path):
     (tmp_path / "certmath.h").write_text((GENERATED / "certmath.h").read_text() + wrong)
     subprocess.run(["cc", "-O1", "-std=c11", "-ffp-contract=off", "-I", tmp_path, ROOT / "certmath" / "prove.c",
                     "-o", tmp_path / "prove", "-lm", "-lpthread"], check=True)
+    step = 1048573
+    tested = 16 * len(range(0, 1 << 28, step))
     for name in NAMES:
-        out = subprocess.run([tmp_path / "prove", name, "0", "16", "1048573"], check=True, capture_output=True, text=True).stdout
-        kinds = [line.split()[0] for line in out.splitlines()]
-        tested = 16 * len(range(0, 1 << 28, 1048573))
-        assert kinds.count("bad") + kinds.count("near") == tested and kinds.count("near") <= 1, name
+        chunks = prover.run_chunks(str(tmp_path / "prove"), name, 0, 16, step)
+        bad_count = sum(c.bad_count for c in chunks)
+        near_count = sum(c.near_count for c in chunks)
+        assert sum(c.checked for c in chunks) == bad_count + near_count == tested and near_count <= 1, name
 
 
 def test_inverse_prover_rejects_spurious_fixed_points_and_sentinels(tmp_path):
@@ -285,6 +425,11 @@ def test_inverse_prover_rejects_spurious_fixed_points_and_sentinels(tmp_path):
         + "\n    const double m = 1.0 + 0x1p-24;\n"
         + "    const double r = m - 0x1p-44;\n"
         + "    if (screen_value(r, 0.0, false, 0x3f800000u, &want) != RES_NEAR) return 99;\n"
+        + "    double lo, hi;\n"
+        + "    cell_bounds(0.0f, &lo, &hi);\n"
+        + "    if (lo != 0.0 || signbit(lo) || hi != 0x1p-150) return 100;\n"
+        + "    cell_bounds(-0.0f, &lo, &hi);\n"
+        + "    if (lo != -0x1p-150 || hi != 0.0 || !signbit(hi)) return 101;\n"
         + "    return 0;\n}\n"
     )
     (tmp_path / "certmath.h").write_text((GENERATED / "certmath.h").read_text())
@@ -421,8 +566,8 @@ def test_subset_names_each_function_once_and_c_subsets_meet_in_one_file(tmp_path
     for order in (["a.h", "b.h", "c.h"], ["certmath.h", "a.h", "c.h", "b.h"], ["b.h", "a.h", "b.h", "certmath.h"]):
         (tmp_path / "t.c").write_text("".join(f'#include "{h}"\n' for h in order)
                                       + "uint32_t f(uint32_t x) { return certmath_exp_bits(x) ^ certmath_tanh_bits(x); }\n")
-        for compiler in (["cc", "-std=c99", "-pedantic-errors"], ["c++", "-x", "c++", "-std=c++11"]):
-            subprocess.run([*compiler, "-Wall", "-Werror", "-fsyntax-only", "-I", tmp_path, "-I", GENERATED,
+        for compiler in C_COMPILERS:
+            subprocess.run([*compiler, "-pedantic-errors", "-Wall", "-Werror", "-fsyntax-only", "-I", tmp_path, "-I", GENERATED,
                             tmp_path / "t.c"], check=True)
 
 
@@ -466,20 +611,82 @@ def test_only_the_40_functions_look_public():
     assert "using namespace" not in metal and not re.search(r"(?<!metal::)\b(clz|mulhi)\(", metal)
 
 
-def test_c_header_strict_c99_and_macro_hygiene(tmp_path):
-    check_c = (
-        '#include "certmath.h"\n'
-        '#if defined(CERTMATH_INTERNAL_FN) || defined(CERTMATH_INTERNAL_TABLE) || defined(CERTMATH_INTERNAL_CLZ)\n'
-        '#error "internal macros leaked from certmath.h"\n'
-        '#endif\n'
-        'uint32_t smoke(uint32_t x) { return certmath_exp_bits(x); }\n'
-    )
+@pytest.mark.parametrize("compiler", C_COMPILERS, ids=["c99", "c++11"])
+@pytest.mark.parametrize("mode", ["native", "long", "fallback"])
+def test_c_header_strict_c99_and_macro_hygiene(tmp_path, compiler, mode):
+    # Include system headers before overriding the compiler's feature macros.
+    setup = {
+        "native": "",
+        "long": "#undef UINT_MAX\n#define UINT_MAX 0xffffu\n#define __builtin_clz(x) wrong_builtin(x)\n",
+        "fallback": "#undef __GNUC__\n#undef __clang__\n",
+    }[mode]
+    check_c = """
+#include <limits.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+""" + setup + """
+#include <certmath.h>
+#include "subset.h"
+#include <certmath.h>
+#if defined(CERTMATH_INTERNAL_FN) || defined(CERTMATH_INTERNAL_TABLE) || defined(CERTMATH_INTERNAL_CLZ)
+#error "internal macros leaked from certmath.h"
+#endif
+int main(void) {
+    if (certmath_internal_clz(0) != 32 || certmath_internal_clz(UINT32_MAX) != 0) return 1;
+    for (uint32_t i = 0; i < 32; i++) {
+        uint32_t x = UINT32_C(1) << i;
+        if (certmath_internal_clz(x) != 31 - i || certmath_internal_clz(x - 1) != 32 - i) return 2;
+        if (certmath_internal_clz64((uint64_t)x << 32) != 31 - i) return 3;
+    }
+    if (certmath_log2_bits(UINT32_C(0x40000000)) != UINT32_C(0x3f800000)) return 4;
+    if (certmath_exp2_bits(UINT32_C(0xc3160000)) != 0) return 5;
+    return 0;
+}
+"""
+    (tmp_path / "subset.h").write_text(render_subset(C, [BY_NAME["log2"]]))
     (tmp_path / "t.c").write_text(check_c)
-    subprocess.run(
-        ["cc", "-std=c99", "-pedantic-errors", "-Wall", "-Werror", "-fsyntax-only",
-         "-I", str(GENERATED), str(tmp_path / "t.c")],
-        check=True,
-    )
+    probe = tmp_path / "probe"
+    subprocess.run([*compiler, "-pedantic-errors", "-Wall", "-Werror", "-I", GENERATED, tmp_path / "t.c",
+                    "-o", probe], check=True)
+    subprocess.run([probe], check=True)
+
+
+def test_c_header_with_16_bit_unsigned_int(tmp_path):
+    clang = shutil.which("clang")
+    if not clang:
+        pytest.skip("no Clang frontend for AVR")
+    # Use Clang's freestanding integer headers. Only the memcpy declaration needs a libc header.
+    (tmp_path / "string.h").write_text("#include <stddef.h>\nvoid *memcpy(void *, const void *, size_t);\n")
+    probe = """
+#include <certmath.h>
+#if UINT_MAX != 0xffffu || ULONG_MAX != 0xfffffffful
+#error "expected 16-bit unsigned int and 32-bit unsigned long"
+#endif
+uint32_t f(uint32_t x) { return certmath_log2_bits(x) ^ certmath_exp2_bits(x); }
+"""
+    for lang, standard in (("c", "c99"), ("c++", "c++11")):
+        subprocess.run([clang, "-target", "avr", "-mmcu=atmega328p", "-ffreestanding", "-nostdlibinc",
+                        "-x", lang, f"-std={standard}", "-pedantic-errors", "-Wall", "-Werror", "-fsyntax-only",
+                        "-I", tmp_path, "-I", GENERATED, "-"], input=probe, text=True, check=True)
+
+
+def test_signed_zero_rounding_cells_meet_only_at_zero():
+    half = Fraction(1, 1 << 150)
+    assert prover._cell_midpoints(0) == (Fraction(0), half)
+    assert prover._cell_midpoints(NEG) == (-half, Fraction(0))
+    for value in (half / 2, half):
+        assert prover._round_fraction_f32(value) == 0
+        assert prover._round_fraction_f32(-value) == NEG
+
+
+@pytest.mark.parametrize("sign", [0, NEG])
+def test_rational_points_settle_without_multiprecision(sign):
+    one = bits(1.0)
+    for name, x, want in (("cos", sign, one), ("srgb_encode", sign | one, sign | one),
+                          ("srgb_decode", sign | one, sign | one)):
+        assert prover._exact_point(name, x, prover._f32_to_fraction(x)) == want
+        assert exact(name, x) == want == evaluate(BY_NAME[name], x)
 
 
 def test_exact_oracle_matches_ir_across_families():
@@ -560,16 +767,14 @@ def test_conformance_vectors_are_current_and_the_oracle_agrees():
         assert set(required_xs) <= xs, (name, required_xs)
 
 
-def test_command_line_numbers_are_plain_digits(tmp_path):
-    (tmp_path / "run").mkdir()
-    binary = ports.build(str(tmp_path / "run"))
+def test_command_line_numbers_are_plain_digits(tmp_path, prover_binary):
     harness = tmp_path / "check"
     subprocess.run(["c++", "-O1", "-std=c++17", "-x", "c++", "-I", GENERATED, ROOT / "certmath" / "check.cu", "-o", harness],
                    check=True)
     for bad in ("", " 16384", "+16384", "-1", "16384 ", "16384x", "0x4000", "4294983680"):
-        assert subprocess.run([binary, "exp", "0", "1", bad], capture_output=True).returncode == 2, bad
+        assert subprocess.run([prover_binary, "exp", "0", "1", bad], capture_output=True).returncode == 2, bad
         assert subprocess.run([harness, bad, "exp"], capture_output=True).returncode == 2, bad
-    assert subprocess.run([binary, "exp", "0", "1", "16384"], capture_output=True).returncode == 0
+    assert subprocess.run([prover_binary, "exp", "0", "1", "16384"], capture_output=True).returncode == 0
     assert subprocess.run([harness, "16384", "exp"], capture_output=True).returncode == 0
 
 

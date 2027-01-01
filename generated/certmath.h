@@ -3,9 +3,10 @@
 // Correctly rounded binary32 functions in pure integer arithmetic: the same bits everywhere.
 // The bits form maps the bits of x to the bits of the result; the float form is a convenience wrapper.
 // Names containing certmath_internal are private details that may change in any release.
-// C99 or C++ with GCC or Clang, or CUDA, where everything here is __device__ code.
+// C99, C++11 or CUDA, where everything here is __device__ code.
 #ifndef CERTMATH_H
 #define CERTMATH_H
+#include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -16,46 +17,69 @@
 #ifdef __CUDACC__
 #define CERTMATH_INTERNAL_FN __device__ static inline
 #define CERTMATH_INTERNAL_TABLE __device__ static const
-#define CERTMATH_INTERNAL_CLZ(x) __clz((int)(x))
-#elif defined(__GNUC__) || defined(__clang__)
+#else
 #define CERTMATH_INTERNAL_FN static inline
 #define CERTMATH_INTERNAL_TABLE static const
-#define CERTMATH_INTERNAL_CLZ(x) __builtin_clz(x)
-#else
-#error "certmath needs GCC, Clang or CUDA (it uses __builtin_clz); MSVC cl.exe is not supported, clang-cl is"
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_internal_mulhi
-#define CERTMATH_INTERNAL_HAVE_certmath_internal_mulhi
+#ifndef CERTMATH_INCLUDED_certmath_internal_uint
+#define CERTMATH_INCLUDED_certmath_internal_uint
+#if UINT_MAX > 0xffffffffu
+typedef unsigned int certmath_internal_uint;
+#else
+typedef uint32_t certmath_internal_uint;
+#endif
+#endif
+
+#ifndef CERTMATH_INCLUDED_certmath_internal_mulhi
+#define CERTMATH_INCLUDED_certmath_internal_mulhi
 CERTMATH_INTERNAL_FN uint64_t certmath_internal_mulhi(uint64_t a, uint64_t b) {
     const uint32_t al = (uint32_t)a, ah = (uint32_t)(a >> 32), bl = (uint32_t)b, bh = (uint32_t)(b >> 32);
     return (uint64_t)ah * bh + ((uint64_t)ah * bl >> 32) + ((uint64_t)al * bh >> 32);
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_internal_mulhi32
-#define CERTMATH_INTERNAL_HAVE_certmath_internal_mulhi32
+#ifndef CERTMATH_INCLUDED_certmath_internal_mulhi32
+#define CERTMATH_INCLUDED_certmath_internal_mulhi32
 CERTMATH_INTERNAL_FN uint64_t certmath_internal_mulhi32(uint64_t a, uint32_t b) {
     return (uint64_t)(uint32_t)(a >> 32) * b + ((uint64_t)(uint32_t)a * b >> 32);
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_internal_clz
-#define CERTMATH_INTERNAL_HAVE_certmath_internal_clz
+#ifndef CERTMATH_INCLUDED_certmath_internal_clz
+#define CERTMATH_INCLUDED_certmath_internal_clz
+#ifdef __CUDACC__
+#define CERTMATH_INTERNAL_CLZ(x) __clz((int)(x))
+#elif (defined(__GNUC__) || defined(__clang__)) && UINT_MAX >= 0xffffffffu
+#define CERTMATH_INTERNAL_CLZ(x) ((uint32_t)__builtin_clz((unsigned int)(x)) - (uint32_t)(sizeof(unsigned int) * CHAR_BIT - 32))
+#elif (defined(__GNUC__) || defined(__clang__)) && ULONG_MAX >= 0xfffffffful
+#define CERTMATH_INTERNAL_CLZ(x) ((uint32_t)__builtin_clzl((unsigned long)(x)) - (uint32_t)(sizeof(unsigned long) * CHAR_BIT - 32))
+#else
+CERTMATH_INTERNAL_FN uint32_t certmath_internal_clz32(uint32_t x) {
+    if (!x) return 32;
+    uint32_t n = 31;
+    if (x >> 16) { n -= 16; x >>= 16; }
+    if (x >> 8) { n -= 8; x >>= 8; }
+    if (x >> 4) { n -= 4; x >>= 4; }
+    if (x >> 2) { n -= 2; x >>= 2; }
+    return n - (x >> 1);
+}
+#define CERTMATH_INTERNAL_CLZ(x) certmath_internal_clz32(x)
+#endif
 CERTMATH_INTERNAL_FN uint32_t certmath_internal_clz(uint32_t x) {
-    return x ? (uint32_t)CERTMATH_INTERNAL_CLZ(x) : 32u;
+    return x ? (uint32_t)CERTMATH_INTERNAL_CLZ(x) : UINT32_C(32);
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_internal_clz64
-#define CERTMATH_INTERNAL_HAVE_certmath_internal_clz64
+#ifndef CERTMATH_INCLUDED_certmath_internal_clz64
+#define CERTMATH_INCLUDED_certmath_internal_clz64
 CERTMATH_INTERNAL_FN uint32_t certmath_internal_clz64(uint64_t x) {
-    return x >> 32 ? certmath_internal_clz((uint32_t)(x >> 32)) : 32u + certmath_internal_clz((uint32_t)x);
+    return x >> 32 ? certmath_internal_clz((uint32_t)(x >> 32)) : UINT32_C(32) + certmath_internal_clz((uint32_t)x);
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_CERTMATH_INTERNAL_EXP2
-#define CERTMATH_INTERNAL_HAVE_CERTMATH_INTERNAL_EXP2
+#ifndef CERTMATH_INCLUDED_CERTMATH_INTERNAL_EXP2
+#define CERTMATH_INCLUDED_CERTMATH_INTERNAL_EXP2
 CERTMATH_INTERNAL_TABLE uint64_t CERTMATH_INTERNAL_EXP2[16] = {
     0x8000000000000000ull, 0x85aac367cc487b15ull, 0x8b95c1e3ea8bd6e7ull, 0x91c3d373ab11c336ull,
     0x9837f0518db8a96full, 0x9ef5326091a111aeull, 0xa5fed6a9b15138eaull, 0xad583eea42a14ac6ull,
@@ -64,18 +88,18 @@ CERTMATH_INTERNAL_TABLE uint64_t CERTMATH_INTERNAL_EXP2[16] = {
 };
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_CERTMATH_INTERNAL_LOG_C
-#define CERTMATH_INTERNAL_HAVE_CERTMATH_INTERNAL_LOG_C
+#ifndef CERTMATH_INCLUDED_CERTMATH_INTERNAL_LOG_C
+#define CERTMATH_INCLUDED_CERTMATH_INTERNAL_LOG_C
 CERTMATH_INTERNAL_TABLE uint32_t CERTMATH_INTERNAL_LOG_C[32] = {
-    181u, 177u, 173u, 170u, 166u, 163u, 160u, 157u,
-    154u, 151u, 148u, 146u, 143u, 141u, 138u, 136u,
-    134u, 132u, 130u, 128u, 123u, 120u, 116u, 113u,
-    110u, 107u, 104u, 102u, 99u, 97u, 95u, 93u
+    UINT32_C(181), UINT32_C(177), UINT32_C(173), UINT32_C(170), UINT32_C(166), UINT32_C(163), UINT32_C(160), UINT32_C(157),
+    UINT32_C(154), UINT32_C(151), UINT32_C(148), UINT32_C(146), UINT32_C(143), UINT32_C(141), UINT32_C(138), UINT32_C(136),
+    UINT32_C(134), UINT32_C(132), UINT32_C(130), UINT32_C(128), UINT32_C(123), UINT32_C(120), UINT32_C(116), UINT32_C(113),
+    UINT32_C(110), UINT32_C(107), UINT32_C(104), UINT32_C(102), UINT32_C(99), UINT32_C(97), UINT32_C(95), UINT32_C(93)
 };
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_CERTMATH_INTERNAL_LOG_T
-#define CERTMATH_INTERNAL_HAVE_CERTMATH_INTERNAL_LOG_T
+#ifndef CERTMATH_INCLUDED_CERTMATH_INTERNAL_LOG_T
+#define CERTMATH_INCLUDED_CERTMATH_INTERNAL_LOG_T
 CERTMATH_INTERNAL_TABLE uint64_t CERTMATH_INTERNAL_LOG_T[32] = {
     0xa74df43518e1ab42ull, 0xad0681aa221d7c93ull, 0xb2e089959e0aaca7ull, 0xb75af810c21a6977ull,
     0xbd736c7631bc7282ull, 0xc21ea468474d935cull, 0xc6e01070cacbbca8ull, 0xcbb887c03a9539ceull,
@@ -88,8 +112,8 @@ CERTMATH_INTERNAL_TABLE uint64_t CERTMATH_INTERNAL_LOG_T[32] = {
 };
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_CERTMATH_INTERNAL_LOG2_T
-#define CERTMATH_INTERNAL_HAVE_CERTMATH_INTERNAL_LOG2_T
+#ifndef CERTMATH_INCLUDED_CERTMATH_INTERNAL_LOG2_T
+#define CERTMATH_INCLUDED_CERTMATH_INTERNAL_LOG2_T
 CERTMATH_INTERNAL_TABLE uint64_t CERTMATH_INTERNAL_LOG2_T[32] = {
     0x800a1995f0019519ull, 0x884b00aef726cec5ull, 0x90bc345861bf3d53ull, 0x973227d6027ebd8aull,
     0x9ffd6a73a78eaf35ull, 0xa6b9c06e6211646bull, 0xad961ed0cb91d407ull, 0xb493bc0ec9954244ull,
@@ -102,8 +126,8 @@ CERTMATH_INTERNAL_TABLE uint64_t CERTMATH_INTERNAL_LOG2_T[32] = {
 };
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_CERTMATH_INTERNAL_LOG10_T
-#define CERTMATH_INTERNAL_HAVE_CERTMATH_INTERNAL_LOG10_T
+#ifndef CERTMATH_INCLUDED_CERTMATH_INTERNAL_LOG10_T
+#define CERTMATH_INCLUDED_CERTMATH_INTERNAL_LOG10_T
 CERTMATH_INTERNAL_TABLE uint64_t CERTMATH_INTERNAL_LOG10_T[32] = {
     0xd97ae3b57fed2589ull, 0xdbf6efc422f11156ull, 0xde8185ed9077c788ull, 0xe073697cb97e6f7bull,
     0xe3191be1b9c25b0bull, 0xe5202f8be941f903ull, 0xe730e7c779b7f365ull, 0xe94ba2090c1d36a7ull,
@@ -116,1475 +140,1475 @@ CERTMATH_INTERNAL_TABLE uint64_t CERTMATH_INTERNAL_LOG10_T[32] = {
 };
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_CERTMATH_INTERNAL_TWO_OVER_PI
-#define CERTMATH_INTERNAL_HAVE_CERTMATH_INTERNAL_TWO_OVER_PI
+#ifndef CERTMATH_INCLUDED_CERTMATH_INTERNAL_TWO_OVER_PI
+#define CERTMATH_INCLUDED_CERTMATH_INTERNAL_TWO_OVER_PI
 CERTMATH_INTERNAL_TABLE uint32_t CERTMATH_INTERNAL_TWO_OVER_PI[9] = {
-    0u, 0x517cc1bu, 0x727220a9u, 0x4fe13abeu, 0x8fa9a6eeu, 0x6db14acu, 0xc9e21c82u, 0xff28b1du,
-    0x5ef5de2bu
+    UINT32_C(0), UINT32_C(0x517cc1b), UINT32_C(0x727220a9), UINT32_C(0x4fe13abe), UINT32_C(0x8fa9a6ee), UINT32_C(0x6db14ac), UINT32_C(0xc9e21c82), UINT32_C(0xff28b1d),
+    UINT32_C(0x5ef5de2b)
 };
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_CERTMATH_INTERNAL_ATAN
-#define CERTMATH_INTERNAL_HAVE_CERTMATH_INTERNAL_ATAN
+#ifndef CERTMATH_INCLUDED_CERTMATH_INTERNAL_ATAN
+#define CERTMATH_INCLUDED_CERTMATH_INTERNAL_ATAN
 CERTMATH_INTERNAL_TABLE uint64_t CERTMATH_INTERNAL_ATAN[5] = {
     0ull, 0x3eb6ebf25901bac5ull, 0x76b19c1586ed3da3ull, 0xa4bc7d1934f70924ull,
     0xc90fdaa22168c235ull
 };
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_internal_pow2
-#define CERTMATH_INTERNAL_HAVE_certmath_internal_pow2
+#ifndef CERTMATH_INCLUDED_certmath_internal_pow2
+#define CERTMATH_INCLUDED_certmath_internal_pow2
 // Internal helper (requires caller preconditions): 2^f in Q1.63, for a fraction f in Q0.64.
 CERTMATH_INTERNAL_FN uint64_t certmath_internal_pow2(uint64_t f) {
-    const uint64_t t0 = CERTMATH_INTERNAL_EXP2[((uint32_t)(f >> 32) >> 28u)];
-    const uint64_t t1 = f << 4u;
+    const uint64_t t0 = CERTMATH_INTERNAL_EXP2[((uint32_t)(f >> 32) >> UINT32_C(28))];
+    const uint64_t t1 = f << UINT32_C(4);
     const uint32_t t2 = (uint32_t)(t1 >> 32);
-    const uint64_t t3 = (uint64_t)(t2) * (0x1ffccu + (uint32_t)(((uint64_t)(t2) * (710u + (uint32_t)(((uint64_t)(t2) * 3u) >> 32))) >> 32));
-    const uint64_t t4 = ((uint64_t)(t2) * (0xaec3ff3cu + (uint32_t)(((uint64_t)(t2) * (0x1430913u + (uint32_t)(t3 >> 32))) >> 32))) >> 29u;
+    const uint64_t t3 = (uint64_t)(t2) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x1ffcc)) + (uint32_t)(((uint64_t)(t2) * ((uint32_t)((certmath_internal_uint)(UINT32_C(710)) + (uint32_t)(((uint64_t)(t2) * UINT32_C(3)) >> 32)))) >> 32)));
+    const uint64_t t4 = ((uint64_t)(t2) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0xaec3ff3c)) + (uint32_t)(((uint64_t)(t2) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x1430913)) + (uint32_t)(t3 >> 32)))) >> 32)))) >> UINT32_C(29);
     const uint64_t t5 = 0xb17217f7d1cf79bull + certmath_internal_mulhi(t1, (0x3d7f7bff058b1dull + certmath_internal_mulhi(t1, (0xe35846b82506ull + certmath_internal_mulhi(t1, (0x276556df74aull + t4))))));
     return t0 + certmath_internal_mulhi(t0, certmath_internal_mulhi(t1, t5));
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_internal_round
-#define CERTMATH_INTERNAL_HAVE_certmath_internal_round
+#ifndef CERTMATH_INCLUDED_certmath_internal_round
+#define CERTMATH_INCLUDED_certmath_internal_round
 // Internal helper (requires caller preconditions): Round q * 2^(u - 149), or a little more if inexact, to the nearest float, ties to even.
 CERTMATH_INTERNAL_FN uint32_t certmath_internal_round(uint32_t q, bool inexact, uint32_t u) {
-    const uint32_t t0 = 8u - certmath_internal_clz(q);
-    const uint32_t t1 = 0u - u;
-    const uint32_t t2 = ((t0 ^ 0x80000000u) < (t1 ^ 0x80000000u)) ? t1 : t0;
+    const uint32_t t0 = (uint32_t)((certmath_internal_uint)(UINT32_C(8)) - certmath_internal_clz(q));
+    const uint32_t t1 = (uint32_t)((certmath_internal_uint)(UINT32_C(0)) - u);
+    const uint32_t t2 = ((t0 ^ UINT32_C(0x80000000)) < (t1 ^ UINT32_C(0x80000000))) ? t1 : t0;
     const uint32_t t3 = q >> t2;
-    const uint32_t t4 = (((q - (t3 << t2)) << 1u) + (inexact ? 1u : 0u)) + (t3 & 1u);
-    return (((u + t2) << 23u) + t3) + (((1u << t2) < t4) ? 1u : 0u);
+    const uint32_t t4 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(q) - ((uint32_t)((certmath_internal_uint)(t3) << t2))))) << UINT32_C(1)))) + (inexact ? UINT32_C(1) : UINT32_C(0))))) + (t3 & UINT32_C(1)));
+    return (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(u) + t2))) << UINT32_C(23)))) + t3))) + ((((uint32_t)((certmath_internal_uint)(UINT32_C(1)) << t2)) < t4) ? UINT32_C(1) : UINT32_C(0)));
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_exp_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_exp_bits
+#ifndef CERTMATH_INCLUDED_certmath_exp_bits
+#define CERTMATH_INCLUDED_certmath_exp_bits
 // e^x.
 CERTMATH_INTERNAL_FN uint32_t certmath_exp_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const bool t1 = t0 < 0x33000000u;
-    const bool t2 = x < 0x80000000u;
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const bool t1 = t0 < UINT32_C(0x33000000);
+    const bool t2 = x < UINT32_C(0x80000000);
     const bool t3 = !t2;
-    const uint32_t t4 = t1 ? 0x33000000u : t0;
-    const uint32_t t5 = (t4 < 0x42cff1b4u) ? t4 : 0x42cff1b4u;
-    const uint32_t t6 = (t5 & 0x7fffffu) | 0x800000u;
-    const uint64_t t7 = ((uint64_t)(t6) * 0x5c17f0bbu) + ((uint64_t)(0u) << 32 | (uint32_t)(((uint64_t)(t6) * 0xbe87fed0u) >> 32));
-    const uint64_t t8 = ((uint64_t)(t6) * 0xb8aa3b29u) + ((uint64_t)(0u) << 32 | (uint32_t)(t7 >> 32));
-    const uint32_t t9 = 149u - (t5 >> 23u);
-    const uint64_t t10 = (uint64_t)(0u) << 32 | (uint32_t)(t8 >> 32);
-    const uint64_t t11 = (((uint64_t)((uint32_t)(t8)) << 32 | (uint32_t)(t7)) >> t9) | (t10 << (64u - t9));
+    const uint32_t t4 = t1 ? UINT32_C(0x33000000) : t0;
+    const uint32_t t5 = (t4 < UINT32_C(0x42cff1b4)) ? t4 : UINT32_C(0x42cff1b4);
+    const uint32_t t6 = (t5 & UINT32_C(0x7fffff)) | UINT32_C(0x800000);
+    const uint64_t t7 = ((uint64_t)(t6) * UINT32_C(0x5c17f0bb)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(((uint64_t)(t6) * UINT32_C(0xbe87fed0)) >> 32));
+    const uint64_t t8 = ((uint64_t)(t6) * UINT32_C(0xb8aa3b29)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t7 >> 32));
+    const uint32_t t9 = (uint32_t)((certmath_internal_uint)(UINT32_C(149)) - (t5 >> UINT32_C(23)));
+    const uint64_t t10 = (uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t8 >> 32);
+    const uint64_t t11 = (((uint64_t)((uint32_t)(t8)) << 32 | (uint32_t)(t7)) >> t9) | (t10 << ((uint32_t)((certmath_internal_uint)(UINT32_C(64)) - t9)));
     const uint64_t t12 = certmath_internal_pow2((t3 ? (0ull - t11) : t11));
     const uint32_t t13 = certmath_internal_clz64(t12);
     const uint32_t t14 = (uint32_t)((t10 >> t9));
-    const uint32_t t15 = (t3 ? ((0u - t14) - (!(t11 == 0ull) ? 1u : 0u)) : t14) - t13;
-    const uint32_t t16 = (t2 && !(t0 < 0x42b17218u)) ? 0x7f800000u : certmath_internal_round(((uint32_t)((t12 << t13) >> 32) >> 1u), true, (t15 + 119u));
-    return (0x7f800000u < t0) ? 0x7fc00000u : (t1 ? 0x3f800000u : ((t3 && !(t0 < 0x42cff1b5u)) ? 0u : t16));
+    const uint32_t t15 = (uint32_t)((certmath_internal_uint)((t3 ? ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t14))) - (!(t11 == 0ull) ? UINT32_C(1) : UINT32_C(0)))) : t14)) - t13);
+    const uint32_t t16 = (t2 && !(t0 < UINT32_C(0x42b17218))) ? UINT32_C(0x7f800000) : certmath_internal_round(((uint32_t)((t12 << t13) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(t15) + UINT32_C(119))));
+    return (UINT32_C(0x7f800000) < t0) ? UINT32_C(0x7fc00000) : (t1 ? UINT32_C(0x3f800000) : ((t3 && !(t0 < UINT32_C(0x42cff1b5))) ? UINT32_C(0) : t16));
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_exp2_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_exp2_bits
+#ifndef CERTMATH_INCLUDED_certmath_exp2_bits
+#define CERTMATH_INCLUDED_certmath_exp2_bits
 // 2^x.
 CERTMATH_INTERNAL_FN uint32_t certmath_exp2_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const bool t1 = t0 < 0x33000000u;
-    const bool t2 = x < 0x80000000u;
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const bool t1 = t0 < UINT32_C(0x33000000);
+    const bool t2 = x < UINT32_C(0x80000000);
     const bool t3 = !t2;
-    const uint32_t t4 = t1 ? 0x33000000u : t0;
-    const uint32_t t5 = (t4 < 0x4315ffffu) ? t4 : 0x4315ffffu;
-    const uint64_t t6 = (uint64_t)(0u) << 32 | ((t5 & 0x7fffffu) | 0x800000u);
-    const uint32_t t7 = t5 >> 23u;
-    const uint64_t t8 = t6 << (t7 - 86u);
+    const uint32_t t4 = t1 ? UINT32_C(0x33000000) : t0;
+    const uint32_t t5 = (t4 < UINT32_C(0x4315ffff)) ? t4 : UINT32_C(0x4315ffff);
+    const uint64_t t6 = (uint64_t)(UINT32_C(0)) << 32 | ((t5 & UINT32_C(0x7fffff)) | UINT32_C(0x800000));
+    const uint32_t t7 = t5 >> UINT32_C(23);
+    const uint64_t t8 = t6 << ((uint32_t)((certmath_internal_uint)(t7) - UINT32_C(86)));
     const uint64_t t9 = certmath_internal_pow2((t3 ? (0ull - t8) : t8));
     const uint32_t t10 = certmath_internal_clz64(t9);
-    const uint32_t t11 = (uint32_t)((t6 >> (150u - t7)));
-    const uint32_t t12 = (t3 ? ((0u - t11) - (!(t8 == 0ull) ? 1u : 0u)) : t11) - t10;
-    const uint32_t t13 = (t2 && !(t0 < 0x43000000u)) ? 0x7f800000u : certmath_internal_round(((uint32_t)((t9 << t10) >> 32) >> 1u), true, (t12 + 119u));
-    return (0x7f800000u < t0) ? 0x7fc00000u : (t1 ? 0x3f800000u : ((t3 && !(t0 < 0x43160000u)) ? 0u : t13));
+    const uint32_t t11 = (uint32_t)((t6 >> ((uint32_t)((certmath_internal_uint)(UINT32_C(150)) - t7))));
+    const uint32_t t12 = (uint32_t)((certmath_internal_uint)((t3 ? ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t11))) - (!(t8 == 0ull) ? UINT32_C(1) : UINT32_C(0)))) : t11)) - t10);
+    const uint32_t t13 = (t2 && !(t0 < UINT32_C(0x43000000))) ? UINT32_C(0x7f800000) : certmath_internal_round(((uint32_t)((t9 << t10) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(t12) + UINT32_C(119))));
+    return (UINT32_C(0x7f800000) < t0) ? UINT32_C(0x7fc00000) : (t1 ? UINT32_C(0x3f800000) : ((t3 && !(t0 < UINT32_C(0x43160000))) ? UINT32_C(0) : t13));
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_exp10_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_exp10_bits
+#ifndef CERTMATH_INCLUDED_certmath_exp10_bits
+#define CERTMATH_INCLUDED_certmath_exp10_bits
 // 10^x.
 CERTMATH_INTERNAL_FN uint32_t certmath_exp10_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const bool t1 = t0 < 0x32000000u;
-    const bool t2 = x < 0x80000000u;
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const bool t1 = t0 < UINT32_C(0x32000000);
+    const bool t2 = x < UINT32_C(0x80000000);
     const bool t3 = !t2;
-    const uint32_t t4 = t1 ? 0x32000000u : t0;
-    const uint32_t t5 = (t4 < 0x42349e35u) ? t4 : 0x42349e35u;
-    const uint32_t t6 = (t5 & 0x7fffffu) | 0x800000u;
-    const uint64_t t7 = ((uint64_t)(t6) * 0xcd1b8afeu) + ((uint64_t)(0u) << 32 | (uint32_t)(((uint64_t)(t6) * 0x492bf6ffu) >> 32));
-    const uint64_t t8 = ((uint64_t)(t6) * 0xd49a784bu) + ((uint64_t)(0u) << 32 | (uint32_t)(t7 >> 32));
-    const uint32_t t9 = 149u - ((t5 >> 23u) + 1u);
-    const uint64_t t10 = (uint64_t)(0u) << 32 | (uint32_t)(t8 >> 32);
-    const uint64_t t11 = (((uint64_t)((uint32_t)(t8)) << 32 | (uint32_t)(t7)) >> t9) | (t10 << (64u - t9));
+    const uint32_t t4 = t1 ? UINT32_C(0x32000000) : t0;
+    const uint32_t t5 = (t4 < UINT32_C(0x42349e35)) ? t4 : UINT32_C(0x42349e35);
+    const uint32_t t6 = (t5 & UINT32_C(0x7fffff)) | UINT32_C(0x800000);
+    const uint64_t t7 = ((uint64_t)(t6) * UINT32_C(0xcd1b8afe)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(((uint64_t)(t6) * UINT32_C(0x492bf6ff)) >> 32));
+    const uint64_t t8 = ((uint64_t)(t6) * UINT32_C(0xd49a784b)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t7 >> 32));
+    const uint32_t t9 = (uint32_t)((certmath_internal_uint)(UINT32_C(149)) - ((uint32_t)((certmath_internal_uint)((t5 >> UINT32_C(23))) + UINT32_C(1))));
+    const uint64_t t10 = (uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t8 >> 32);
+    const uint64_t t11 = (((uint64_t)((uint32_t)(t8)) << 32 | (uint32_t)(t7)) >> t9) | (t10 << ((uint32_t)((certmath_internal_uint)(UINT32_C(64)) - t9)));
     const uint64_t t12 = certmath_internal_pow2((t3 ? (0ull - t11) : t11));
     const uint32_t t13 = certmath_internal_clz64(t12);
     const uint32_t t14 = (uint32_t)((t10 >> t9));
-    const uint32_t t15 = (t3 ? ((0u - t14) - (!(t11 == 0ull) ? 1u : 0u)) : t14) - t13;
-    const uint32_t t16 = (t2 && !(t0 < 0x421a209bu)) ? 0x7f800000u : certmath_internal_round(((uint32_t)((t12 << t13) >> 32) >> 1u), true, (t15 + 119u));
-    return (0x7f800000u < t0) ? 0x7fc00000u : (t1 ? 0x3f800000u : ((t3 && !(t0 < 0x42349e36u)) ? 0u : t16));
+    const uint32_t t15 = (uint32_t)((certmath_internal_uint)((t3 ? ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t14))) - (!(t11 == 0ull) ? UINT32_C(1) : UINT32_C(0)))) : t14)) - t13);
+    const uint32_t t16 = (t2 && !(t0 < UINT32_C(0x421a209b))) ? UINT32_C(0x7f800000) : certmath_internal_round(((uint32_t)((t12 << t13) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(t15) + UINT32_C(119))));
+    return (UINT32_C(0x7f800000) < t0) ? UINT32_C(0x7fc00000) : (t1 ? UINT32_C(0x3f800000) : ((t3 && !(t0 < UINT32_C(0x42349e36))) ? UINT32_C(0) : t16));
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_expm1_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_expm1_bits
+#ifndef CERTMATH_INCLUDED_certmath_expm1_bits
+#define CERTMATH_INCLUDED_certmath_expm1_bits
 // e^x - 1.
 CERTMATH_INTERNAL_FN uint32_t certmath_expm1_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const bool t1 = t0 < 0x33000000u;
-    const bool t2 = x < 0x80000000u;
-    const bool t3 = t0 < 0x3c800000u;
-    const uint32_t t4 = t1 ? 0x33000000u : t0;
-    const uint32_t t5 = (t4 < 0x3c800000u) ? t4 : 0x3c800000u;
-    const uint64_t t6 = (uint64_t)(0u) << 32 | ((t5 & 0x7fffffu) | 0x800000u);
-    const uint32_t t7 = t5 >> 23u;
-    const uint64_t t8 = t6 << (t7 - 86u);
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const bool t1 = t0 < UINT32_C(0x33000000);
+    const bool t2 = x < UINT32_C(0x80000000);
+    const bool t3 = t0 < UINT32_C(0x3c800000);
+    const uint32_t t4 = t1 ? UINT32_C(0x33000000) : t0;
+    const uint32_t t5 = (t4 < UINT32_C(0x3c800000)) ? t4 : UINT32_C(0x3c800000);
+    const uint64_t t6 = (uint64_t)(UINT32_C(0)) << 32 | ((t5 & UINT32_C(0x7fffff)) | UINT32_C(0x800000));
+    const uint32_t t7 = t5 >> UINT32_C(23);
+    const uint64_t t8 = t6 << ((uint32_t)((certmath_internal_uint)(t7) - UINT32_C(86)));
     const uint64_t t9 = certmath_internal_mulhi(t8, t8);
-    const uint32_t t10 = (uint32_t)(((uint64_t)((uint32_t)(t9 >> 32)) * 0x3403403u) >> 32);
-    const uint64_t t11 = 0x8000000000000000ull + certmath_internal_mulhi(t9, (0x1555555555555555ull + (certmath_internal_mulhi32(t9, (0x88888889u + t10)) >> 7u)));
-    const uint64_t t12 = certmath_internal_mulhi(t8, (0x4000000000000000ull + certmath_internal_mulhi(t9, (0x555555555555555ull + (certmath_internal_mulhi32(t9, (0xb60b60b6u + t10)) >> 10u)))));
-    const uint32_t t13 = t3 ? 0x3c800000u : t0;
-    const uint32_t t14 = (t13 < 0x42b17217u) ? t13 : 0x42b17217u;
-    const uint32_t t15 = (t14 & 0x7fffffu) | 0x800000u;
-    const uint64_t t16 = ((uint64_t)(t15) * 0x5c17f0bbu) + ((uint64_t)(0u) << 32 | (uint32_t)(((uint64_t)(t15) * 0xbe87fed0u) >> 32));
-    const uint64_t t17 = ((uint64_t)(t15) * 0xb8aa3b29u) + ((uint64_t)(0u) << 32 | (uint32_t)(t16 >> 32));
-    const uint32_t t18 = 149u - (t14 >> 23u);
-    const uint64_t t19 = (uint64_t)(0u) << 32 | (uint32_t)(t17 >> 32);
-    const uint64_t t20 = (((uint64_t)((uint32_t)(t17)) << 32 | (uint32_t)(t16)) >> t18) | (t19 << (64u - t18));
+    const uint32_t t10 = (uint32_t)(((uint64_t)((uint32_t)(t9 >> 32)) * UINT32_C(0x3403403)) >> 32);
+    const uint64_t t11 = 0x8000000000000000ull + certmath_internal_mulhi(t9, (0x1555555555555555ull + (certmath_internal_mulhi32(t9, ((uint32_t)((certmath_internal_uint)(UINT32_C(0x88888889)) + t10))) >> UINT32_C(7))));
+    const uint64_t t12 = certmath_internal_mulhi(t8, (0x4000000000000000ull + certmath_internal_mulhi(t9, (0x555555555555555ull + (certmath_internal_mulhi32(t9, ((uint32_t)((certmath_internal_uint)(UINT32_C(0xb60b60b6)) + t10))) >> UINT32_C(10))))));
+    const uint32_t t13 = t3 ? UINT32_C(0x3c800000) : t0;
+    const uint32_t t14 = (t13 < UINT32_C(0x42b17217)) ? t13 : UINT32_C(0x42b17217);
+    const uint32_t t15 = (t14 & UINT32_C(0x7fffff)) | UINT32_C(0x800000);
+    const uint64_t t16 = ((uint64_t)(t15) * UINT32_C(0x5c17f0bb)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(((uint64_t)(t15) * UINT32_C(0xbe87fed0)) >> 32));
+    const uint64_t t17 = ((uint64_t)(t15) * UINT32_C(0xb8aa3b29)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t16 >> 32));
+    const uint32_t t18 = (uint32_t)((certmath_internal_uint)(UINT32_C(149)) - (t14 >> UINT32_C(23)));
+    const uint64_t t19 = (uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t17 >> 32);
+    const uint64_t t20 = (((uint64_t)((uint32_t)(t17)) << 32 | (uint32_t)(t16)) >> t18) | (t19 << ((uint32_t)((certmath_internal_uint)(UINT32_C(64)) - t18)));
     const uint64_t t21 = certmath_internal_pow2((t2 ? t20 : (0ull - t20)));
     const uint32_t t22 = (uint32_t)((t19 >> t18));
-    const uint32_t t23 = t2 ? t22 : (0u - ((0u - t22) - (!(t20 == 0ull) ? 1u : 0u)));
-    const uint32_t t24 = (t23 < 63u) ? t23 : 63u;
-    const uint64_t t25 = t3 ? certmath_internal_mulhi((t6 << 40u), (t2 ? (t11 + t12) : (t11 - t12))) : (t2 ? (t21 - (0x8000000000000000ull >> t24)) : (0x8000000000000000ull - (t21 >> t24)));
+    const uint32_t t23 = t2 ? t22 : ((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t22))) - (!(t20 == 0ull) ? UINT32_C(1) : UINT32_C(0))))));
+    const uint32_t t24 = (t23 < UINT32_C(63)) ? t23 : UINT32_C(63);
+    const uint64_t t25 = t3 ? certmath_internal_mulhi((t6 << UINT32_C(40)), (t2 ? (t11 + t12) : (t11 - t12))) : (t2 ? (t21 - (0x8000000000000000ull >> t24)) : (0x8000000000000000ull - (t21 >> t24)));
     const uint32_t t26 = certmath_internal_clz64(t25);
-    const uint32_t t27 = certmath_internal_round(((uint32_t)((t25 << t26) >> 32) >> 1u), true, (((t3 ? (t7 - 126u) : (t2 ? t22 : 0u)) - t26) + 119u));
-    const uint32_t t28 = t1 ? x : ((t2 && !(t0 < 0x42b17218u)) ? 0x7f800000u : (t27 | (x & 0x80000000u)));
-    return (0x7f800000u < t0) ? 0x7fc00000u : t28;
+    const uint32_t t27 = certmath_internal_round(((uint32_t)((t25 << t26) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t3 ? ((uint32_t)((certmath_internal_uint)(t7) - UINT32_C(126))) : (t2 ? t22 : UINT32_C(0)))) - t26))) + UINT32_C(119))));
+    const uint32_t t28 = t1 ? x : ((t2 && !(t0 < UINT32_C(0x42b17218))) ? UINT32_C(0x7f800000) : (t27 | (x & UINT32_C(0x80000000))));
+    return (UINT32_C(0x7f800000) < t0) ? UINT32_C(0x7fc00000) : t28;
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_log_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_log_bits
+#ifndef CERTMATH_INCLUDED_certmath_log_bits
+#define CERTMATH_INCLUDED_certmath_log_bits
 // Natural logarithm.
 CERTMATH_INTERNAL_FN uint32_t certmath_log_bits(uint32_t x) {
-    const uint32_t t0 = certmath_internal_clz(((x < 0x800000u) ? (x | 1u) : 0x800000u)) - 8u;
-    const uint32_t t1 = (x << t0) - (t0 << 23u);
-    const uint32_t t2 = t1 - 0x3f330000u;
-    const uint32_t t3 = ((t2 ^ 0x80000000u) >> 23u) - 256u;
-    const uint32_t t4 = (t2 >> 18u) & 31u;
+    const uint32_t t0 = (uint32_t)((certmath_internal_uint)(certmath_internal_clz(((x < UINT32_C(0x800000)) ? (x | UINT32_C(1)) : UINT32_C(0x800000)))) - UINT32_C(8));
+    const uint32_t t1 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(x) << t0))) - ((uint32_t)((certmath_internal_uint)(t0) << UINT32_C(23))));
+    const uint32_t t2 = (uint32_t)((certmath_internal_uint)(t1) - UINT32_C(0x3f330000));
+    const uint32_t t3 = (uint32_t)((certmath_internal_uint)(((t2 ^ UINT32_C(0x80000000)) >> UINT32_C(23))) - UINT32_C(256));
+    const uint32_t t4 = (t2 >> UINT32_C(18)) & UINT32_C(31);
     const uint32_t t5 = CERTMATH_INTERNAL_LOG_C[t4];
-    const bool t6 = (t3 == 0u) && (t5 == 128u);
-    const uint32_t t7 = t1 - (t3 << 23u);
-    const uint32_t t8 = ((((t7 & 0x7fffffu) | 0x800000u) << ((t7 >> 23u) - 126u)) * t5) - 0x80000000u;
-    const bool t9 = !(t8 < 0x80000000u);
-    const uint32_t t10 = (t9 ? (0u - t8) : t8) << 1u;
+    const bool t6 = (t3 == UINT32_C(0)) && (t5 == UINT32_C(128));
+    const uint32_t t7 = (uint32_t)((certmath_internal_uint)(t1) - ((uint32_t)((certmath_internal_uint)(t3) << UINT32_C(23))));
+    const uint32_t t8 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((t7 & UINT32_C(0x7fffff)) | UINT32_C(0x800000))) << ((uint32_t)((certmath_internal_uint)((t7 >> UINT32_C(23))) - UINT32_C(126)))))) * t5))) - UINT32_C(0x80000000));
+    const bool t9 = !(t8 < UINT32_C(0x80000000));
+    const uint32_t t10 = (uint32_t)((certmath_internal_uint)((t9 ? ((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t8)) : t8)) << UINT32_C(1));
     const uint64_t t11 = (uint64_t)(t10) * t10;
     const uint32_t t12 = (uint32_t)(t11 >> 32);
-    const uint64_t t13 = certmath_internal_mulhi32(t11, (0x92492492u + (uint32_t)(((uint64_t)(t12) * (0x71c71c72u + (uint32_t)(((uint64_t)(t12) * 0x5d1745d1u) >> 32))) >> 32)));
-    const uint64_t t14 = 0x8000000000000000ull + certmath_internal_mulhi(t11, (0x2aaaaaaaaaaaaaabull + certmath_internal_mulhi(t11, (0x199999999999999aull + (t13 >> 3u)))));
-    const uint64_t t15 = certmath_internal_mulhi32(t11, (0x80000000u + (uint32_t)(((uint64_t)(t12) * (0x66666666u + (uint32_t)(((uint64_t)(t12) * 0x55555555u) >> 32))) >> 32)));
-    const uint64_t t16 = certmath_internal_mulhi(((uint64_t)(t10) << 32 | 0u), (0x4000000000000000ull + certmath_internal_mulhi(t11, (0x2000000000000000ull + certmath_internal_mulhi(t11, (0x1555555555555555ull + (t15 >> 3u)))))));
-    const uint32_t t17 = certmath_internal_clz((t10 | 1u));
-    const uint64_t t18 = certmath_internal_mulhi32((t9 ? (t14 + t16) : (t14 - t16)), (t10 << t17));
-    const uint64_t t19 = (t18 >> t17) << 1u;
-    const uint32_t t20 = t3 + 150u;
-    const uint64_t t21 = ((uint64_t)(t20) * 0xd1cf79abu) + ((uint64_t)(0u) << 32 | (uint32_t)(((uint64_t)(t20) * 0xc9e3b398u) >> 32));
-    const uint64_t t22 = ((uint64_t)(t20) * 0xb17217f7u) + ((uint64_t)(0u) << 32 | (uint32_t)(t21 >> 32));
-    const uint32_t t23 = (0u - ((t9 && !(t19 == 0ull)) ? 1u : 0u)) + (uint32_t)(t22 >> 32);
+    const uint64_t t13 = certmath_internal_mulhi32(t11, ((uint32_t)((certmath_internal_uint)(UINT32_C(0x92492492)) + (uint32_t)(((uint64_t)(t12) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x71c71c72)) + (uint32_t)(((uint64_t)(t12) * UINT32_C(0x5d1745d1)) >> 32)))) >> 32))));
+    const uint64_t t14 = 0x8000000000000000ull + certmath_internal_mulhi(t11, (0x2aaaaaaaaaaaaaabull + certmath_internal_mulhi(t11, (0x199999999999999aull + (t13 >> UINT32_C(3))))));
+    const uint64_t t15 = certmath_internal_mulhi32(t11, ((uint32_t)((certmath_internal_uint)(UINT32_C(0x80000000)) + (uint32_t)(((uint64_t)(t12) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x66666666)) + (uint32_t)(((uint64_t)(t12) * UINT32_C(0x55555555)) >> 32)))) >> 32))));
+    const uint64_t t16 = certmath_internal_mulhi(((uint64_t)(t10) << 32 | UINT32_C(0)), (0x4000000000000000ull + certmath_internal_mulhi(t11, (0x2000000000000000ull + certmath_internal_mulhi(t11, (0x1555555555555555ull + (t15 >> UINT32_C(3))))))));
+    const uint32_t t17 = certmath_internal_clz((t10 | UINT32_C(1)));
+    const uint64_t t18 = certmath_internal_mulhi32((t9 ? (t14 + t16) : (t14 - t16)), ((uint32_t)((certmath_internal_uint)(t10) << t17)));
+    const uint64_t t19 = (t18 >> t17) << UINT32_C(1);
+    const uint32_t t20 = (uint32_t)((certmath_internal_uint)(t3) + UINT32_C(150));
+    const uint64_t t21 = ((uint64_t)(t20) * UINT32_C(0xd1cf79ab)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(((uint64_t)(t20) * UINT32_C(0xc9e3b398)) >> 32));
+    const uint64_t t22 = ((uint64_t)(t20) * UINT32_C(0xb17217f7)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t21 >> 32));
+    const uint32_t t23 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - ((t9 && !(t19 == 0ull)) ? UINT32_C(1) : UINT32_C(0))))) + (uint32_t)(t22 >> 32));
     const uint64_t t24 = (uint64_t)((uint32_t)(t22)) << 32 | (uint32_t)(t21);
     const uint64_t t25 = (t9 ? (0ull - t19) : t19) + t24;
     const uint64_t t26 = t25 + 0x725f4cb106eb558ull;
-    const uint32_t t27 = ((t23 + ((t25 < t24) ? 1u : 0u)) + 0xffffff98u) + ((t26 < 0x725f4cb106eb558ull) ? 1u : 0u);
+    const uint32_t t27 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t23) + ((t25 < t24) ? UINT32_C(1) : UINT32_C(0))))) + UINT32_C(0xffffff98)))) + ((t26 < 0x725f4cb106eb558ull) ? UINT32_C(1) : UINT32_C(0)));
     const uint64_t t28 = CERTMATH_INTERNAL_LOG_T[t4];
     const uint64_t t29 = t26 + t28;
-    const uint32_t t30 = (t27 + (0u - ((uint32_t)(t28 >> 32) >> 31u))) + ((t29 < t28) ? 1u : 0u);
-    const bool t31 = !(t30 < 0x80000000u);
-    const uint32_t t32 = t31 ? ((0u - t30) - (!(t29 == 0ull) ? 1u : 0u)) : t30;
-    const bool t33 = !(t32 == 0u);
+    const uint32_t t30 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t27) + ((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - ((uint32_t)(t28 >> 32) >> UINT32_C(31))))))) + ((t29 < t28) ? UINT32_C(1) : UINT32_C(0)));
+    const bool t31 = !(t30 < UINT32_C(0x80000000));
+    const uint32_t t32 = t31 ? ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t30))) - (!(t29 == 0ull) ? UINT32_C(1) : UINT32_C(0)))) : t30;
+    const bool t33 = !(t32 == UINT32_C(0));
     const uint64_t t34 = t31 ? (0ull - t29) : t29;
-    const uint32_t t35 = certmath_internal_clz((t32 | 1u));
-    const uint32_t t36 = 31u - t35;
-    const uint64_t t37 = (((uint64_t)(t32) << 32 | (uint32_t)(t34 >> 32)) << t35) | ((uint64_t)(0u) << 32 | (((uint32_t)(t34) >> 1u) >> t36));
+    const uint32_t t35 = certmath_internal_clz((t32 | UINT32_C(1)));
+    const uint32_t t36 = (uint32_t)((certmath_internal_uint)(UINT32_C(31)) - t35);
+    const uint64_t t37 = (((uint64_t)(t32) << 32 | (uint32_t)(t34 >> 32)) << t35) | ((uint64_t)(UINT32_C(0)) << 32 | (((uint32_t)(t34) >> UINT32_C(1)) >> t36));
     const uint64_t t38 = t6 ? (t18 | 1ull) : (t33 ? t37 : t34);
     const uint32_t t39 = certmath_internal_clz64(t38);
-    const uint32_t t40 = certmath_internal_round(((uint32_t)((t38 << t39) >> 32) >> 1u), true, (((t6 ? (0u - t17) : (t33 ? t36 : 0xffffffffu)) - t39) + 119u));
-    const uint32_t t41 = (x == 0x7f800000u) ? 0x7f800000u : ((x == 0x3f800000u) ? 0u : (t40 | (((t6 ? t9 : t31) ? 1u : 0u) << 31u)));
-    return ((x == 0u) || (x == 0x80000000u)) ? 0xff800000u : (!(x < 0x7f800001u) ? 0x7fc00000u : t41);
+    const uint32_t t40 = certmath_internal_round(((uint32_t)((t38 << t39) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t6 ? ((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t17)) : (t33 ? t36 : UINT32_C(0xffffffff)))) - t39))) + UINT32_C(119))));
+    const uint32_t t41 = (x == UINT32_C(0x7f800000)) ? UINT32_C(0x7f800000) : ((x == UINT32_C(0x3f800000)) ? UINT32_C(0) : (t40 | ((uint32_t)((certmath_internal_uint)(((t6 ? t9 : t31) ? UINT32_C(1) : UINT32_C(0))) << UINT32_C(31)))));
+    return ((x == UINT32_C(0)) || (x == UINT32_C(0x80000000))) ? UINT32_C(0xff800000) : (!(x < UINT32_C(0x7f800001)) ? UINT32_C(0x7fc00000) : t41);
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_log2_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_log2_bits
+#ifndef CERTMATH_INCLUDED_certmath_log2_bits
+#define CERTMATH_INCLUDED_certmath_log2_bits
 // Base-2 logarithm.
 CERTMATH_INTERNAL_FN uint32_t certmath_log2_bits(uint32_t x) {
-    const uint32_t t0 = certmath_internal_clz(((x < 0x800000u) ? (x | 1u) : 0x800000u)) - 8u;
-    const uint32_t t1 = (x << t0) - (t0 << 23u);
-    const uint32_t t2 = t1 - 0x3f330000u;
-    const uint32_t t3 = ((t2 ^ 0x80000000u) >> 23u) - 256u;
-    const uint32_t t4 = (t2 >> 18u) & 31u;
+    const uint32_t t0 = (uint32_t)((certmath_internal_uint)(certmath_internal_clz(((x < UINT32_C(0x800000)) ? (x | UINT32_C(1)) : UINT32_C(0x800000)))) - UINT32_C(8));
+    const uint32_t t1 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(x) << t0))) - ((uint32_t)((certmath_internal_uint)(t0) << UINT32_C(23))));
+    const uint32_t t2 = (uint32_t)((certmath_internal_uint)(t1) - UINT32_C(0x3f330000));
+    const uint32_t t3 = (uint32_t)((certmath_internal_uint)(((t2 ^ UINT32_C(0x80000000)) >> UINT32_C(23))) - UINT32_C(256));
+    const uint32_t t4 = (t2 >> UINT32_C(18)) & UINT32_C(31);
     const uint32_t t5 = CERTMATH_INTERNAL_LOG_C[t4];
-    const bool t6 = (t3 == 0u) && (t5 == 128u);
-    const uint32_t t7 = t1 - (t3 << 23u);
-    const uint32_t t8 = ((((t7 & 0x7fffffu) | 0x800000u) << ((t7 >> 23u) - 126u)) * t5) - 0x80000000u;
-    const bool t9 = !(t8 < 0x80000000u);
-    const uint32_t t10 = (t9 ? (0u - t8) : t8) << 1u;
+    const bool t6 = (t3 == UINT32_C(0)) && (t5 == UINT32_C(128));
+    const uint32_t t7 = (uint32_t)((certmath_internal_uint)(t1) - ((uint32_t)((certmath_internal_uint)(t3) << UINT32_C(23))));
+    const uint32_t t8 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((t7 & UINT32_C(0x7fffff)) | UINT32_C(0x800000))) << ((uint32_t)((certmath_internal_uint)((t7 >> UINT32_C(23))) - UINT32_C(126)))))) * t5))) - UINT32_C(0x80000000));
+    const bool t9 = !(t8 < UINT32_C(0x80000000));
+    const uint32_t t10 = (uint32_t)((certmath_internal_uint)((t9 ? ((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t8)) : t8)) << UINT32_C(1));
     const uint64_t t11 = (uint64_t)(t10) * t10;
     const uint32_t t12 = (uint32_t)(t11 >> 32);
-    const uint64_t t13 = certmath_internal_mulhi32(t11, (0xd30bb154u + (uint32_t)(((uint64_t)(t12) * (0xa42589ecu + (uint32_t)(((uint64_t)(t12) * 0x864d424du) >> 32))) >> 32)));
-    const uint64_t t14 = 0xb8aa3b295c17f0bcull + certmath_internal_mulhi(t11, (0x3d8e13b87407fae9ull + certmath_internal_mulhi(t11, (0x24eed8a1df37fcf2ull + (t13 >> 3u)))));
-    const uint64_t t15 = certmath_internal_mulhi32(t11, (0xb8aa3b29u + (uint32_t)(((uint64_t)(t12) * (0x93bb6287u + (uint32_t)(((uint64_t)(t12) * 0x7b1c2771u) >> 32))) >> 32)));
-    const uint64_t t16 = certmath_internal_mulhi(((uint64_t)(t10) << 32 | 0u), (0x5c551d94ae0bf85eull + certmath_internal_mulhi(t11, (0x2e2a8eca5705fc2full + certmath_internal_mulhi(t11, (0x1ec709dc3a03fd75ull + (t15 >> 3u)))))));
-    const uint32_t t17 = certmath_internal_clz((t10 | 1u));
-    const uint64_t t18 = certmath_internal_mulhi32((t9 ? (t14 + t16) : (t14 - t16)), (t10 << t17));
-    const uint64_t t19 = (t18 >> t17) << 1u;
+    const uint64_t t13 = certmath_internal_mulhi32(t11, ((uint32_t)((certmath_internal_uint)(UINT32_C(0xd30bb154)) + (uint32_t)(((uint64_t)(t12) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0xa42589ec)) + (uint32_t)(((uint64_t)(t12) * UINT32_C(0x864d424d)) >> 32)))) >> 32))));
+    const uint64_t t14 = 0xb8aa3b295c17f0bcull + certmath_internal_mulhi(t11, (0x3d8e13b87407fae9ull + certmath_internal_mulhi(t11, (0x24eed8a1df37fcf2ull + (t13 >> UINT32_C(3))))));
+    const uint64_t t15 = certmath_internal_mulhi32(t11, ((uint32_t)((certmath_internal_uint)(UINT32_C(0xb8aa3b29)) + (uint32_t)(((uint64_t)(t12) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x93bb6287)) + (uint32_t)(((uint64_t)(t12) * UINT32_C(0x7b1c2771)) >> 32)))) >> 32))));
+    const uint64_t t16 = certmath_internal_mulhi(((uint64_t)(t10) << 32 | UINT32_C(0)), (0x5c551d94ae0bf85eull + certmath_internal_mulhi(t11, (0x2e2a8eca5705fc2full + certmath_internal_mulhi(t11, (0x1ec709dc3a03fd75ull + (t15 >> UINT32_C(3))))))));
+    const uint32_t t17 = certmath_internal_clz((t10 | UINT32_C(1)));
+    const uint64_t t18 = certmath_internal_mulhi32((t9 ? (t14 + t16) : (t14 - t16)), ((uint32_t)((certmath_internal_uint)(t10) << t17)));
+    const uint64_t t19 = (t18 >> t17) << UINT32_C(1);
     const uint64_t t20 = CERTMATH_INTERNAL_LOG2_T[t4];
-    const uint32_t t21 = ((0u - ((t9 && !(t19 == 0ull)) ? 1u : 0u)) + t3) + (0u - ((uint32_t)(t20 >> 32) >> 31u));
+    const uint32_t t21 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - ((t9 && !(t19 == 0ull)) ? UINT32_C(1) : UINT32_C(0))))) + t3))) + ((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - ((uint32_t)(t20 >> 32) >> UINT32_C(31)))));
     const uint64_t t22 = (t9 ? (0ull - t19) : t19) + t20;
-    const uint32_t t23 = t21 + ((t22 < t20) ? 1u : 0u);
-    const bool t24 = !(t23 < 0x80000000u);
-    const uint32_t t25 = t24 ? ((0u - t23) - (!(t22 == 0ull) ? 1u : 0u)) : t23;
-    const bool t26 = !(t25 == 0u);
+    const uint32_t t23 = (uint32_t)((certmath_internal_uint)(t21) + ((t22 < t20) ? UINT32_C(1) : UINT32_C(0)));
+    const bool t24 = !(t23 < UINT32_C(0x80000000));
+    const uint32_t t25 = t24 ? ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t23))) - (!(t22 == 0ull) ? UINT32_C(1) : UINT32_C(0)))) : t23;
+    const bool t26 = !(t25 == UINT32_C(0));
     const uint64_t t27 = t24 ? (0ull - t22) : t22;
-    const uint32_t t28 = certmath_internal_clz((t25 | 1u));
-    const uint32_t t29 = 31u - t28;
-    const uint64_t t30 = (((uint64_t)(t25) << 32 | (uint32_t)(t27 >> 32)) << t28) | ((uint64_t)(0u) << 32 | (((uint32_t)(t27) >> 1u) >> t29));
+    const uint32_t t28 = certmath_internal_clz((t25 | UINT32_C(1)));
+    const uint32_t t29 = (uint32_t)((certmath_internal_uint)(UINT32_C(31)) - t28);
+    const uint64_t t30 = (((uint64_t)(t25) << 32 | (uint32_t)(t27 >> 32)) << t28) | ((uint64_t)(UINT32_C(0)) << 32 | (((uint32_t)(t27) >> UINT32_C(1)) >> t29));
     const uint64_t t31 = t6 ? (t18 | 1ull) : (t26 ? t30 : t27);
     const uint32_t t32 = certmath_internal_clz64(t31);
-    const uint32_t t33 = certmath_internal_round(((uint32_t)((t31 << t32) >> 32) >> 1u), true, (((t6 ? (0u - t17) : (t26 ? t29 : 0xffffffffu)) - t32) + 119u));
-    const uint32_t t34 = (x == 0x7f800000u) ? 0x7f800000u : ((x == 0x3f800000u) ? 0u : (t33 | (((t6 ? t9 : t24) ? 1u : 0u) << 31u)));
-    return ((x == 0u) || (x == 0x80000000u)) ? 0xff800000u : (!(x < 0x7f800001u) ? 0x7fc00000u : t34);
+    const uint32_t t33 = certmath_internal_round(((uint32_t)((t31 << t32) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t6 ? ((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t17)) : (t26 ? t29 : UINT32_C(0xffffffff)))) - t32))) + UINT32_C(119))));
+    const uint32_t t34 = (x == UINT32_C(0x7f800000)) ? UINT32_C(0x7f800000) : ((x == UINT32_C(0x3f800000)) ? UINT32_C(0) : (t33 | ((uint32_t)((certmath_internal_uint)(((t6 ? t9 : t24) ? UINT32_C(1) : UINT32_C(0))) << UINT32_C(31)))));
+    return ((x == UINT32_C(0)) || (x == UINT32_C(0x80000000))) ? UINT32_C(0xff800000) : (!(x < UINT32_C(0x7f800001)) ? UINT32_C(0x7fc00000) : t34);
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_log10_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_log10_bits
+#ifndef CERTMATH_INCLUDED_certmath_log10_bits
+#define CERTMATH_INCLUDED_certmath_log10_bits
 // Base-10 logarithm.
 CERTMATH_INTERNAL_FN uint32_t certmath_log10_bits(uint32_t x) {
-    const uint32_t t0 = certmath_internal_clz(((x < 0x800000u) ? (x | 1u) : 0x800000u)) - 8u;
-    const uint32_t t1 = (x << t0) - (t0 << 23u);
-    const uint32_t t2 = t1 - 0x3f330000u;
-    const uint32_t t3 = ((t2 ^ 0x80000000u) >> 23u) - 256u;
-    const uint32_t t4 = (t2 >> 18u) & 31u;
+    const uint32_t t0 = (uint32_t)((certmath_internal_uint)(certmath_internal_clz(((x < UINT32_C(0x800000)) ? (x | UINT32_C(1)) : UINT32_C(0x800000)))) - UINT32_C(8));
+    const uint32_t t1 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(x) << t0))) - ((uint32_t)((certmath_internal_uint)(t0) << UINT32_C(23))));
+    const uint32_t t2 = (uint32_t)((certmath_internal_uint)(t1) - UINT32_C(0x3f330000));
+    const uint32_t t3 = (uint32_t)((certmath_internal_uint)(((t2 ^ UINT32_C(0x80000000)) >> UINT32_C(23))) - UINT32_C(256));
+    const uint32_t t4 = (t2 >> UINT32_C(18)) & UINT32_C(31);
     const uint32_t t5 = CERTMATH_INTERNAL_LOG_C[t4];
-    const bool t6 = (t3 == 0u) && (t5 == 128u);
-    const uint32_t t7 = t1 - (t3 << 23u);
-    const uint32_t t8 = ((((t7 & 0x7fffffu) | 0x800000u) << ((t7 >> 23u) - 126u)) * t5) - 0x80000000u;
-    const bool t9 = !(t8 < 0x80000000u);
-    const uint32_t t10 = (t9 ? (0u - t8) : t8) << 1u;
+    const bool t6 = (t3 == UINT32_C(0)) && (t5 == UINT32_C(128));
+    const uint32_t t7 = (uint32_t)((certmath_internal_uint)(t1) - ((uint32_t)((certmath_internal_uint)(t3) << UINT32_C(23))));
+    const uint32_t t8 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((t7 & UINT32_C(0x7fffff)) | UINT32_C(0x800000))) << ((uint32_t)((certmath_internal_uint)((t7 >> UINT32_C(23))) - UINT32_C(126)))))) * t5))) - UINT32_C(0x80000000));
+    const bool t9 = !(t8 < UINT32_C(0x80000000));
+    const uint32_t t10 = (uint32_t)((certmath_internal_uint)((t9 ? ((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t8)) : t8)) << UINT32_C(1));
     const uint64_t t11 = (uint64_t)(t10) * t10;
     const uint32_t t12 = (uint32_t)(t11 >> 32);
-    const uint64_t t13 = certmath_internal_mulhi32(t11, (0xfe1fd30bu + (uint32_t)(((uint64_t)(t12) * (0xc5a6f97au + (uint32_t)(((uint64_t)(t12) * 0xa1b72935u) >> 32))) >> 32)));
-    const uint64_t t14 = 0x3796f62a4dca1c65ull + certmath_internal_mulhi(t11, (0x1287a7636f435eccull + certmath_internal_mulhi(t11, (0xb1e313ba9286c14ull + (t13 >> 5u)))));
-    const uint64_t t15 = certmath_internal_mulhi32(t11, (0xde5bd8a9u + (uint32_t)(((uint64_t)(t12) * (0xb1e313bbu + (uint32_t)(((uint64_t)(t12) * 0x943d3b1bu) >> 32))) >> 32)));
-    const uint64_t t16 = certmath_internal_mulhi(((uint64_t)(t10) << 32 | 0u), (0x1bcb7b1526e50e33ull + certmath_internal_mulhi(t11, (0xde5bd8a93728719ull + certmath_internal_mulhi(t11, (0x943d3b1b7a1af66ull + (t15 >> 5u)))))));
-    const uint32_t t17 = certmath_internal_clz((t10 | 1u));
-    const uint64_t t18 = certmath_internal_mulhi32((t9 ? (t14 + t16) : (t14 - t16)), (t10 << t17));
-    const uint64_t t19 = (t18 >> t17) << 1u;
-    const uint32_t t20 = t3 + 150u;
-    const uint64_t t21 = ((uint64_t)(t20) * 0x7de7fbccu) + ((uint64_t)(0u) << 32 | (uint32_t)(((uint64_t)(t20) * 0x47c4acd6u) >> 32));
-    const uint64_t t22 = ((uint64_t)(t20) * 0x4d104d42u) + ((uint64_t)(0u) << 32 | (uint32_t)(t21 >> 32));
-    const uint32_t t23 = (0u - ((t9 && !(t19 == 0ull)) ? 1u : 0u)) + (uint32_t)(t22 >> 32);
+    const uint64_t t13 = certmath_internal_mulhi32(t11, ((uint32_t)((certmath_internal_uint)(UINT32_C(0xfe1fd30b)) + (uint32_t)(((uint64_t)(t12) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0xc5a6f97a)) + (uint32_t)(((uint64_t)(t12) * UINT32_C(0xa1b72935)) >> 32)))) >> 32))));
+    const uint64_t t14 = 0x3796f62a4dca1c65ull + certmath_internal_mulhi(t11, (0x1287a7636f435eccull + certmath_internal_mulhi(t11, (0xb1e313ba9286c14ull + (t13 >> UINT32_C(5))))));
+    const uint64_t t15 = certmath_internal_mulhi32(t11, ((uint32_t)((certmath_internal_uint)(UINT32_C(0xde5bd8a9)) + (uint32_t)(((uint64_t)(t12) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0xb1e313bb)) + (uint32_t)(((uint64_t)(t12) * UINT32_C(0x943d3b1b)) >> 32)))) >> 32))));
+    const uint64_t t16 = certmath_internal_mulhi(((uint64_t)(t10) << 32 | UINT32_C(0)), (0x1bcb7b1526e50e33ull + certmath_internal_mulhi(t11, (0xde5bd8a93728719ull + certmath_internal_mulhi(t11, (0x943d3b1b7a1af66ull + (t15 >> UINT32_C(5))))))));
+    const uint32_t t17 = certmath_internal_clz((t10 | UINT32_C(1)));
+    const uint64_t t18 = certmath_internal_mulhi32((t9 ? (t14 + t16) : (t14 - t16)), ((uint32_t)((certmath_internal_uint)(t10) << t17)));
+    const uint64_t t19 = (t18 >> t17) << UINT32_C(1);
+    const uint32_t t20 = (uint32_t)((certmath_internal_uint)(t3) + UINT32_C(150));
+    const uint64_t t21 = ((uint64_t)(t20) * UINT32_C(0x7de7fbcc)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(((uint64_t)(t20) * UINT32_C(0x47c4acd6)) >> 32));
+    const uint64_t t22 = ((uint64_t)(t20) * UINT32_C(0x4d104d42)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t21 >> 32));
+    const uint32_t t23 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - ((t9 && !(t19 == 0ull)) ? UINT32_C(1) : UINT32_C(0))))) + (uint32_t)(t22 >> 32));
     const uint64_t t24 = (uint64_t)((uint32_t)(t22)) << 32 | (uint32_t)(t21);
     const uint64_t t25 = (t9 ? (0ull - t19) : t19) + t24;
     const uint64_t t26 = t25 + 0xd872bb0a3a12764eull;
-    const uint32_t t27 = ((t23 + ((t25 < t24) ? 1u : 0u)) + 0xffffffd2u) + ((t26 < 0xd872bb0a3a12764eull) ? 1u : 0u);
+    const uint32_t t27 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t23) + ((t25 < t24) ? UINT32_C(1) : UINT32_C(0))))) + UINT32_C(0xffffffd2)))) + ((t26 < 0xd872bb0a3a12764eull) ? UINT32_C(1) : UINT32_C(0)));
     const uint64_t t28 = CERTMATH_INTERNAL_LOG10_T[t4];
     const uint64_t t29 = t26 + t28;
-    const uint32_t t30 = (t27 + (0u - ((uint32_t)(t28 >> 32) >> 31u))) + ((t29 < t28) ? 1u : 0u);
-    const bool t31 = !(t30 < 0x80000000u);
-    const uint32_t t32 = t31 ? ((0u - t30) - (!(t29 == 0ull) ? 1u : 0u)) : t30;
-    const bool t33 = !(t32 == 0u);
+    const uint32_t t30 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t27) + ((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - ((uint32_t)(t28 >> 32) >> UINT32_C(31))))))) + ((t29 < t28) ? UINT32_C(1) : UINT32_C(0)));
+    const bool t31 = !(t30 < UINT32_C(0x80000000));
+    const uint32_t t32 = t31 ? ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t30))) - (!(t29 == 0ull) ? UINT32_C(1) : UINT32_C(0)))) : t30;
+    const bool t33 = !(t32 == UINT32_C(0));
     const uint64_t t34 = t31 ? (0ull - t29) : t29;
-    const uint32_t t35 = certmath_internal_clz((t32 | 1u));
-    const uint32_t t36 = 31u - t35;
-    const uint64_t t37 = (((uint64_t)(t32) << 32 | (uint32_t)(t34 >> 32)) << t35) | ((uint64_t)(0u) << 32 | (((uint32_t)(t34) >> 1u) >> t36));
+    const uint32_t t35 = certmath_internal_clz((t32 | UINT32_C(1)));
+    const uint32_t t36 = (uint32_t)((certmath_internal_uint)(UINT32_C(31)) - t35);
+    const uint64_t t37 = (((uint64_t)(t32) << 32 | (uint32_t)(t34 >> 32)) << t35) | ((uint64_t)(UINT32_C(0)) << 32 | (((uint32_t)(t34) >> UINT32_C(1)) >> t36));
     const uint64_t t38 = t6 ? (t18 | 1ull) : (t33 ? t37 : t34);
     const uint32_t t39 = certmath_internal_clz64(t38);
-    const uint32_t t40 = certmath_internal_round(((uint32_t)((t38 << t39) >> 32) >> 1u), true, (((t6 ? (0u - t17) : (t33 ? t36 : 0xffffffffu)) - t39) + 119u));
-    const uint32_t t41 = (x == 0x7f800000u) ? 0x7f800000u : ((x == 0x3f800000u) ? 0u : (t40 | (((t6 ? t9 : t31) ? 1u : 0u) << 31u)));
-    return ((x == 0u) || (x == 0x80000000u)) ? 0xff800000u : (!(x < 0x7f800001u) ? 0x7fc00000u : t41);
+    const uint32_t t40 = certmath_internal_round(((uint32_t)((t38 << t39) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t6 ? ((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t17)) : (t33 ? t36 : UINT32_C(0xffffffff)))) - t39))) + UINT32_C(119))));
+    const uint32_t t41 = (x == UINT32_C(0x7f800000)) ? UINT32_C(0x7f800000) : ((x == UINT32_C(0x3f800000)) ? UINT32_C(0) : (t40 | ((uint32_t)((certmath_internal_uint)(((t6 ? t9 : t31) ? UINT32_C(1) : UINT32_C(0))) << UINT32_C(31)))));
+    return ((x == UINT32_C(0)) || (x == UINT32_C(0x80000000))) ? UINT32_C(0xff800000) : (!(x < UINT32_C(0x7f800001)) ? UINT32_C(0x7fc00000) : t41);
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_internal_log2_fraction
-#define CERTMATH_INTERNAL_HAVE_certmath_internal_log2_fraction
+#ifndef CERTMATH_INCLUDED_certmath_internal_log2_fraction
+#define CERTMATH_INCLUDED_certmath_internal_log2_fraction
 // Internal helper (requires caller preconditions): log2(z) in Q0.64, for z in [1, 2) in Q1.63.
 CERTMATH_INTERNAL_FN uint64_t certmath_internal_log2_fraction(uint64_t z) {
-    const uint32_t t0 = ((uint32_t)(z >> 32) >> 8u) + 0xffcd0000u;
-    const uint32_t t1 = (t0 >> 18u) & 31u;
-    const uint64_t t2 = certmath_internal_mulhi32(z, (CERTMATH_INTERNAL_LOG_C[t1] << 24u)) << (2u - (t0 >> 23u));
-    const bool t3 = !((uint32_t)(t2 >> 32) < 0x80000000u);
+    const uint32_t t0 = (uint32_t)((certmath_internal_uint)(((uint32_t)(z >> 32) >> UINT32_C(8))) + UINT32_C(0xffcd0000));
+    const uint32_t t1 = (t0 >> UINT32_C(18)) & UINT32_C(31);
+    const uint64_t t2 = certmath_internal_mulhi32(z, ((uint32_t)((certmath_internal_uint)(CERTMATH_INTERNAL_LOG_C[t1]) << UINT32_C(24)))) << ((uint32_t)((certmath_internal_uint)(UINT32_C(2)) - (t0 >> UINT32_C(23))));
+    const bool t3 = !((uint32_t)(t2 >> 32) < UINT32_C(0x80000000));
     const uint64_t t4 = t3 ? (0ull - t2) : t2;
     const uint64_t t5 = certmath_internal_mulhi(t4, t4);
     const uint32_t t6 = (uint32_t)(t5 >> 32);
-    const uint64_t t7 = certmath_internal_mulhi32(t5, (0xd30bb154u + (uint32_t)(((uint64_t)(t6) * (0xa42589ecu + (uint32_t)(((uint64_t)(t6) * 0x864d424du) >> 32))) >> 32)));
-    const uint64_t t8 = 0xb8aa3b295c17f0bcull + certmath_internal_mulhi(t5, (0x3d8e13b87407fae9ull + certmath_internal_mulhi(t5, (0x24eed8a1df37fcf2ull + (t7 >> 3u)))));
-    const uint64_t t9 = certmath_internal_mulhi32(t5, (0xb8aa3b29u + (uint32_t)(((uint64_t)(t6) * (0x93bb6287u + (uint32_t)(((uint64_t)(t6) * 0x7b1c2771u) >> 32))) >> 32)));
-    const uint64_t t10 = certmath_internal_mulhi(t4, (0x5c551d94ae0bf85eull + certmath_internal_mulhi(t5, (0x2e2a8eca5705fc2full + certmath_internal_mulhi(t5, (0x1ec709dc3a03fd75ull + (t9 >> 3u)))))));
-    const uint64_t t11 = certmath_internal_mulhi(t4, (t3 ? (t8 + t10) : (t8 - t10))) << 1u;
+    const uint64_t t7 = certmath_internal_mulhi32(t5, ((uint32_t)((certmath_internal_uint)(UINT32_C(0xd30bb154)) + (uint32_t)(((uint64_t)(t6) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0xa42589ec)) + (uint32_t)(((uint64_t)(t6) * UINT32_C(0x864d424d)) >> 32)))) >> 32))));
+    const uint64_t t8 = 0xb8aa3b295c17f0bcull + certmath_internal_mulhi(t5, (0x3d8e13b87407fae9ull + certmath_internal_mulhi(t5, (0x24eed8a1df37fcf2ull + (t7 >> UINT32_C(3))))));
+    const uint64_t t9 = certmath_internal_mulhi32(t5, ((uint32_t)((certmath_internal_uint)(UINT32_C(0xb8aa3b29)) + (uint32_t)(((uint64_t)(t6) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x93bb6287)) + (uint32_t)(((uint64_t)(t6) * UINT32_C(0x7b1c2771)) >> 32)))) >> 32))));
+    const uint64_t t10 = certmath_internal_mulhi(t4, (0x5c551d94ae0bf85eull + certmath_internal_mulhi(t5, (0x2e2a8eca5705fc2full + certmath_internal_mulhi(t5, (0x1ec709dc3a03fd75ull + (t9 >> UINT32_C(3))))))));
+    const uint64_t t11 = certmath_internal_mulhi(t4, (t3 ? (t8 + t10) : (t8 - t10))) << UINT32_C(1);
     return CERTMATH_INTERNAL_LOG2_T[t1] + (t3 ? (0ull - t11) : t11);
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_log1p_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_log1p_bits
+#ifndef CERTMATH_INCLUDED_certmath_log1p_bits
+#define CERTMATH_INCLUDED_certmath_log1p_bits
 // ln(1 + x).
 CERTMATH_INTERNAL_FN uint32_t certmath_log1p_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const bool t1 = t0 < 0x33000000u;
-    const bool t2 = !(x < 0x80000000u);
-    const bool t3 = t0 < 0x3c800000u;
-    const uint32_t t4 = t1 ? 0x33000000u : t0;
-    const uint32_t t5 = (t4 < 0x3c800000u) ? t4 : 0x3c800000u;
-    const uint64_t t6 = (uint64_t)(0u) << 32 | ((t5 & 0x7fffffu) | 0x800000u);
-    const uint32_t t7 = t5 >> 23u;
-    const uint64_t t8 = t6 << (t7 - 86u);
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const bool t1 = t0 < UINT32_C(0x33000000);
+    const bool t2 = !(x < UINT32_C(0x80000000));
+    const bool t3 = t0 < UINT32_C(0x3c800000);
+    const uint32_t t4 = t1 ? UINT32_C(0x33000000) : t0;
+    const uint32_t t5 = (t4 < UINT32_C(0x3c800000)) ? t4 : UINT32_C(0x3c800000);
+    const uint64_t t6 = (uint64_t)(UINT32_C(0)) << 32 | ((t5 & UINT32_C(0x7fffff)) | UINT32_C(0x800000));
+    const uint32_t t7 = t5 >> UINT32_C(23);
+    const uint64_t t8 = t6 << ((uint32_t)((certmath_internal_uint)(t7) - UINT32_C(86)));
     const uint64_t t9 = certmath_internal_mulhi(t8, t8);
     const uint32_t t10 = (uint32_t)(t9 >> 32);
-    const uint64_t t11 = certmath_internal_mulhi32(t9, (0x92492492u + (uint32_t)(((uint64_t)(t10) * (0x71c71c72u + (uint32_t)(((uint64_t)(t10) * 0x5d1745d1u) >> 32))) >> 32)));
-    const uint64_t t12 = 0x8000000000000000ull + certmath_internal_mulhi(t9, (0x2aaaaaaaaaaaaaabull + certmath_internal_mulhi(t9, (0x199999999999999aull + (t11 >> 3u)))));
-    const uint64_t t13 = certmath_internal_mulhi32(t9, (0x80000000u + (uint32_t)(((uint64_t)(t10) * (0x66666666u + (uint32_t)(((uint64_t)(t10) * 0x55555555u) >> 32))) >> 32)));
-    const uint64_t t14 = certmath_internal_mulhi(t8, (0x4000000000000000ull + certmath_internal_mulhi(t9, (0x2000000000000000ull + certmath_internal_mulhi(t9, (0x1555555555555555ull + (t13 >> 3u)))))));
-    const uint32_t t15 = t3 ? 0x3c800000u : t0;
-    const uint32_t t16 = (t15 < 0x7f7fffffu) ? t15 : 0x7f7fffffu;
-    const uint32_t t17 = t16 >> 23u;
-    const bool t18 = t17 < 127u;
-    const uint32_t t19 = t18 ? 0u : (t17 - 127u);
-    const uint64_t t20 = (uint64_t)(0u) << 32 | ((t16 & 0x7fffffu) | 0x800000u);
-    const uint64_t t21 = ((t20 << 39u) >> (t18 ? (127u - t17) : 0u)) + (0x4000000000000000ull >> ((t19 < 63u) ? t19 : 63u));
-    const uint64_t t22 = t2 ? (0ull - (t20 << (((t17 < 126u) ? t17 : 126u) - 86u))) : t21;
+    const uint64_t t11 = certmath_internal_mulhi32(t9, ((uint32_t)((certmath_internal_uint)(UINT32_C(0x92492492)) + (uint32_t)(((uint64_t)(t10) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x71c71c72)) + (uint32_t)(((uint64_t)(t10) * UINT32_C(0x5d1745d1)) >> 32)))) >> 32))));
+    const uint64_t t12 = 0x8000000000000000ull + certmath_internal_mulhi(t9, (0x2aaaaaaaaaaaaaabull + certmath_internal_mulhi(t9, (0x199999999999999aull + (t11 >> UINT32_C(3))))));
+    const uint64_t t13 = certmath_internal_mulhi32(t9, ((uint32_t)((certmath_internal_uint)(UINT32_C(0x80000000)) + (uint32_t)(((uint64_t)(t10) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x66666666)) + (uint32_t)(((uint64_t)(t10) * UINT32_C(0x55555555)) >> 32)))) >> 32))));
+    const uint64_t t14 = certmath_internal_mulhi(t8, (0x4000000000000000ull + certmath_internal_mulhi(t9, (0x2000000000000000ull + certmath_internal_mulhi(t9, (0x1555555555555555ull + (t13 >> UINT32_C(3))))))));
+    const uint32_t t15 = t3 ? UINT32_C(0x3c800000) : t0;
+    const uint32_t t16 = (t15 < UINT32_C(0x7f7fffff)) ? t15 : UINT32_C(0x7f7fffff);
+    const uint32_t t17 = t16 >> UINT32_C(23);
+    const bool t18 = t17 < UINT32_C(127);
+    const uint32_t t19 = t18 ? UINT32_C(0) : ((uint32_t)((certmath_internal_uint)(t17) - UINT32_C(127)));
+    const uint64_t t20 = (uint64_t)(UINT32_C(0)) << 32 | ((t16 & UINT32_C(0x7fffff)) | UINT32_C(0x800000));
+    const uint64_t t21 = ((t20 << UINT32_C(39)) >> (t18 ? ((uint32_t)((certmath_internal_uint)(UINT32_C(127)) - t17)) : UINT32_C(0))) + (0x4000000000000000ull >> ((t19 < UINT32_C(63)) ? t19 : UINT32_C(63)));
+    const uint64_t t22 = t2 ? (0ull - (t20 << ((uint32_t)((certmath_internal_uint)(((t17 < UINT32_C(126)) ? t17 : UINT32_C(126))) - UINT32_C(86))))) : t21;
     const uint32_t t23 = certmath_internal_clz64(t22);
-    const uint32_t t24 = (t2 ? 0xffffffffu : (t19 + 1u)) - t23;
+    const uint32_t t24 = (uint32_t)((certmath_internal_uint)((t2 ? UINT32_C(0xffffffff) : ((uint32_t)((certmath_internal_uint)(t19) + UINT32_C(1))))) - t23);
     const uint64_t t25 = certmath_internal_log2_fraction((t22 << t23));
-    const uint32_t t26 = t2 ? ((0u - t24) - (!(t25 == 0ull) ? 1u : 0u)) : t24;
-    const bool t27 = !(t26 == 0u);
+    const uint32_t t26 = t2 ? ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t24))) - (!(t25 == 0ull) ? UINT32_C(1) : UINT32_C(0)))) : t24;
+    const bool t27 = !(t26 == UINT32_C(0));
     const uint64_t t28 = t2 ? (0ull - t25) : t25;
-    const uint32_t t29 = certmath_internal_clz((t26 | 1u));
-    const uint32_t t30 = 31u - t29;
-    const uint64_t t31 = (((uint64_t)(t26) << 32 | (uint32_t)(t28 >> 32)) << t29) | ((uint64_t)(0u) << 32 | (((uint32_t)(t28) >> 1u) >> t30));
-    const uint64_t t32 = t3 ? certmath_internal_mulhi((t6 << 40u), (t2 ? (t12 + t14) : (t12 - t14))) : certmath_internal_mulhi((t27 ? t31 : t28), 0xb17217f7d1cf79acull);
+    const uint32_t t29 = certmath_internal_clz((t26 | UINT32_C(1)));
+    const uint32_t t30 = (uint32_t)((certmath_internal_uint)(UINT32_C(31)) - t29);
+    const uint64_t t31 = (((uint64_t)(t26) << 32 | (uint32_t)(t28 >> 32)) << t29) | ((uint64_t)(UINT32_C(0)) << 32 | (((uint32_t)(t28) >> UINT32_C(1)) >> t30));
+    const uint64_t t32 = t3 ? certmath_internal_mulhi((t6 << UINT32_C(40)), (t2 ? (t12 + t14) : (t12 - t14))) : certmath_internal_mulhi((t27 ? t31 : t28), 0xb17217f7d1cf79acull);
     const uint32_t t33 = certmath_internal_clz64(t32);
-    const uint32_t t34 = certmath_internal_round(((uint32_t)((t32 << t33) >> 32) >> 1u), true, (((t3 ? (t7 - 126u) : (t27 ? t30 : 0xffffffffu)) - t33) + 119u));
-    const uint32_t t35 = (x == 0xbf800000u) ? 0xff800000u : ((t2 && (0x3f800000u < t0)) ? 0x7fc00000u : (t34 | (x & 0x80000000u)));
-    return (0x7f800000u < t0) ? 0x7fc00000u : (t1 ? x : ((x == 0x7f800000u) ? 0x7f800000u : t35));
+    const uint32_t t34 = certmath_internal_round(((uint32_t)((t32 << t33) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t3 ? ((uint32_t)((certmath_internal_uint)(t7) - UINT32_C(126))) : (t27 ? t30 : UINT32_C(0xffffffff)))) - t33))) + UINT32_C(119))));
+    const uint32_t t35 = (x == UINT32_C(0xbf800000)) ? UINT32_C(0xff800000) : ((t2 && (UINT32_C(0x3f800000) < t0)) ? UINT32_C(0x7fc00000) : (t34 | (x & UINT32_C(0x80000000))));
+    return (UINT32_C(0x7f800000) < t0) ? UINT32_C(0x7fc00000) : (t1 ? x : ((x == UINT32_C(0x7f800000)) ? UINT32_C(0x7f800000) : t35));
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_internal_quadrant
-#define CERTMATH_INTERNAL_HAVE_certmath_internal_quadrant
+#ifndef CERTMATH_INCLUDED_certmath_internal_quadrant
+#define CERTMATH_INCLUDED_certmath_internal_quadrant
 // Internal helper (requires caller preconditions): sin(|x| + turn * pi/2), for finite |x| >= 2^-12.
 CERTMATH_INTERNAL_FN uint32_t certmath_internal_quadrant(uint32_t ab, uint32_t turn) {
-    const uint32_t t0 = (ab < 0x39800000u) ? 0x39800000u : ab;
-    const uint32_t t1 = (t0 < 0x7f7fffffu) ? t0 : 0x7f7fffffu;
-    const uint32_t t2 = (t1 & 0x7fffffu) | 0x800000u;
-    const uint32_t t3 = (t1 >> 23u) - 115u;
-    const uint32_t t4 = t3 >> 5u;
-    const uint32_t t5 = t3 & 31u;
-    const uint32_t t6 = CERTMATH_INTERNAL_TWO_OVER_PI[(t4 + 1u)];
-    const uint32_t t7 = 31u - t5;
-    const uint32_t t8 = CERTMATH_INTERNAL_TWO_OVER_PI[(t4 + 2u)];
-    const uint32_t t9 = CERTMATH_INTERNAL_TWO_OVER_PI[(t4 + 3u)];
-    const uint64_t t10 = (uint64_t)(t2) * ((t9 << t5) | ((CERTMATH_INTERNAL_TWO_OVER_PI[(t4 + 4u)] >> 1u) >> t7));
-    const uint64_t t11 = ((uint64_t)(t2) * ((t8 << t5) | ((t9 >> 1u) >> t7))) + ((uint64_t)(0u) << 32 | (uint32_t)(t10 >> 32));
-    const uint64_t t12 = ((uint64_t)(t2) * ((t6 << t5) | ((t8 >> 1u) >> t7))) + ((uint64_t)(0u) << 32 | (uint32_t)(t11 >> 32));
-    const uint32_t t13 = (t2 * ((CERTMATH_INTERNAL_TWO_OVER_PI[t4] << t5) | ((t6 >> 1u) >> t7))) + (uint32_t)(t12 >> 32);
-    const bool t14 = !((t13 & 0x20000000u) == 0u);
-    const uint32_t t15 = ((t13 >> 30u) + (t14 ? 1u : 0u)) + turn;
-    const bool t16 = (t15 & 1u) == 0u;
+    const uint32_t t0 = (ab < UINT32_C(0x39800000)) ? UINT32_C(0x39800000) : ab;
+    const uint32_t t1 = (t0 < UINT32_C(0x7f7fffff)) ? t0 : UINT32_C(0x7f7fffff);
+    const uint32_t t2 = (t1 & UINT32_C(0x7fffff)) | UINT32_C(0x800000);
+    const uint32_t t3 = (uint32_t)((certmath_internal_uint)((t1 >> UINT32_C(23))) - UINT32_C(115));
+    const uint32_t t4 = t3 >> UINT32_C(5);
+    const uint32_t t5 = t3 & UINT32_C(31);
+    const uint32_t t6 = CERTMATH_INTERNAL_TWO_OVER_PI[((uint32_t)((certmath_internal_uint)(t4) + UINT32_C(1)))];
+    const uint32_t t7 = (uint32_t)((certmath_internal_uint)(UINT32_C(31)) - t5);
+    const uint32_t t8 = CERTMATH_INTERNAL_TWO_OVER_PI[((uint32_t)((certmath_internal_uint)(t4) + UINT32_C(2)))];
+    const uint32_t t9 = CERTMATH_INTERNAL_TWO_OVER_PI[((uint32_t)((certmath_internal_uint)(t4) + UINT32_C(3)))];
+    const uint64_t t10 = (uint64_t)(t2) * (((uint32_t)((certmath_internal_uint)(t9) << t5)) | ((CERTMATH_INTERNAL_TWO_OVER_PI[((uint32_t)((certmath_internal_uint)(t4) + UINT32_C(4)))] >> UINT32_C(1)) >> t7));
+    const uint64_t t11 = ((uint64_t)(t2) * (((uint32_t)((certmath_internal_uint)(t8) << t5)) | ((t9 >> UINT32_C(1)) >> t7))) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t10 >> 32));
+    const uint64_t t12 = ((uint64_t)(t2) * (((uint32_t)((certmath_internal_uint)(t6) << t5)) | ((t8 >> UINT32_C(1)) >> t7))) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t11 >> 32));
+    const uint32_t t13 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t2) * (((uint32_t)((certmath_internal_uint)(CERTMATH_INTERNAL_TWO_OVER_PI[t4]) << t5)) | ((t6 >> UINT32_C(1)) >> t7))))) + (uint32_t)(t12 >> 32));
+    const bool t14 = !((t13 & UINT32_C(0x20000000)) == UINT32_C(0));
+    const uint32_t t15 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t13 >> UINT32_C(30))) + (t14 ? UINT32_C(1) : UINT32_C(0))))) + turn);
+    const bool t16 = (t15 & UINT32_C(1)) == UINT32_C(0);
     const bool t17 = !t16;
     const uint32_t t18 = (uint32_t)(t12);
     const uint32_t t19 = (uint32_t)(t11);
-    const uint32_t t20 = t14 ? 0xffffffffu : 0u;
-    const uint64_t t21 = (uint64_t)((((t13 << 2u) | (t18 >> 30u)) ^ t20)) << 32 | (((t18 << 2u) | (t19 >> 30u)) ^ t20);
+    const uint32_t t20 = t14 ? UINT32_C(0xffffffff) : UINT32_C(0);
+    const uint64_t t21 = (uint64_t)(((((uint32_t)((certmath_internal_uint)(t13) << UINT32_C(2))) | (t18 >> UINT32_C(30))) ^ t20)) << 32 | ((((uint32_t)((certmath_internal_uint)(t18) << UINT32_C(2))) | (t19 >> UINT32_C(30))) ^ t20);
     const uint64_t t22 = certmath_internal_mulhi(t21, t21);
     const uint32_t t23 = (uint32_t)(t22 >> 32);
-    const uint32_t t24 = (uint32_t)(((uint64_t)(t23) * ((t17 ? 0x90631u : 0xd576u) - (uint32_t)(((uint64_t)(t23) * (t17 ? 0x12a1u : 394u)) >> 32))) >> 32);
-    const uint64_t t25 = (uint64_t)(t23) * ((t17 ? 0xfce9c51cu : 0x1e8f434du) - (uint32_t)(((uint64_t)(t23) * ((t17 ? 0x36dc49fu : 0x5beb6eu) - t24)) >> 32));
-    const uint64_t t26 = certmath_internal_mulhi(t22, ((t17 ? 0x1e1f506891babbull : 0x541e0d21fb9e0ull) - certmath_internal_mulhi(t22, ((t17 ? 0xd368f9510254ull : 0x1e3074fde887ull) - (t25 >> 22u)))));
+    const uint32_t t24 = (uint32_t)(((uint64_t)(t23) * ((uint32_t)((certmath_internal_uint)((t17 ? UINT32_C(0x90631) : UINT32_C(0xd576))) - (uint32_t)(((uint64_t)(t23) * (t17 ? UINT32_C(0x12a1) : UINT32_C(394))) >> 32)))) >> 32);
+    const uint64_t t25 = (uint64_t)(t23) * ((uint32_t)((certmath_internal_uint)((t17 ? UINT32_C(0xfce9c51c) : UINT32_C(0x1e8f434d))) - (uint32_t)(((uint64_t)(t23) * ((uint32_t)((certmath_internal_uint)((t17 ? UINT32_C(0x36dc49f) : UINT32_C(0x5beb6e))) - t24))) >> 32)));
+    const uint64_t t26 = certmath_internal_mulhi(t22, ((t17 ? 0x1e1f506891babbull : 0x541e0d21fb9e0ull) - certmath_internal_mulhi(t22, ((t17 ? 0xd368f9510254ull : 0x1e3074fde887ull) - (t25 >> UINT32_C(22))))));
     const uint64_t t27 = (t17 ? 0x9de9e64df22ef2d2ull : 0x52aef39896f94afbull) - certmath_internal_mulhi(t22, ((t17 ? 0x20783e1036b58767ull : 0xa335e33bad570e9ull) - certmath_internal_mulhi(t22, ((t17 ? 0x2aba78fc797ff40ull : 0x9969667315ec2eull) - t26))));
     const uint64_t t28 = (t17 ? 0x8000000000000000ull : 0xc90fdaa22168c235ull) - certmath_internal_mulhi(t22, t27);
     const uint32_t t29 = certmath_internal_clz64((t21 | 1ull));
-    const uint64_t t30 = (t21 << t29) | ((uint64_t)(0u) << 32 | (uint32_t)((((uint64_t)(0u) << 32 | ((t19 << 2u) ^ t20)) << t29) >> 32));
+    const uint64_t t30 = (t21 << t29) | ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)((((uint64_t)(UINT32_C(0)) << 32 | (((uint32_t)((certmath_internal_uint)(t19) << UINT32_C(2))) ^ t20)) << t29) >> 32));
     const uint64_t t31 = t17 ? t28 : certmath_internal_mulhi(t30, t28);
     const uint32_t t32 = certmath_internal_clz64(t31);
-    const uint32_t t33 = certmath_internal_round(((uint32_t)((t31 << t32) >> 32) >> 1u), true, (((t17 ? 0u : (0u - t29)) - t32) + 119u));
-    return t33 ^ (((t15 >> 1u) ^ ((t14 && t16) ? 1u : 0u)) << 31u);
+    const uint32_t t33 = certmath_internal_round(((uint32_t)((t31 << t32) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t17 ? UINT32_C(0) : ((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t29)))) - t32))) + UINT32_C(119))));
+    return t33 ^ ((uint32_t)((certmath_internal_uint)(((t15 >> UINT32_C(1)) ^ ((t14 && t16) ? UINT32_C(1) : UINT32_C(0)))) << UINT32_C(31)));
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_sin_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_sin_bits
+#ifndef CERTMATH_INCLUDED_certmath_sin_bits
+#define CERTMATH_INCLUDED_certmath_sin_bits
 // Sine, for every finite x.
 CERTMATH_INTERNAL_FN uint32_t certmath_sin_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    return !(t0 < 0x7f800000u) ? 0x7fc00000u : ((t0 < 0x39800000u) ? x : (certmath_internal_quadrant(t0, 0u) ^ (x & 0x80000000u)));
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    return !(t0 < UINT32_C(0x7f800000)) ? UINT32_C(0x7fc00000) : ((t0 < UINT32_C(0x39800000)) ? x : (certmath_internal_quadrant(t0, UINT32_C(0)) ^ (x & UINT32_C(0x80000000))));
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_cos_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_cos_bits
+#ifndef CERTMATH_INCLUDED_certmath_cos_bits
+#define CERTMATH_INCLUDED_certmath_cos_bits
 // Cosine, for every finite x.
 CERTMATH_INTERNAL_FN uint32_t certmath_cos_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    return !(t0 < 0x7f800000u) ? 0x7fc00000u : ((t0 < 0x39800000u) ? 0x3f800000u : certmath_internal_quadrant(t0, 1u));
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    return !(t0 < UINT32_C(0x7f800000)) ? UINT32_C(0x7fc00000) : ((t0 < UINT32_C(0x39800000)) ? UINT32_C(0x3f800000) : certmath_internal_quadrant(t0, UINT32_C(1)));
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_internal_divide
-#define CERTMATH_INTERNAL_HAVE_certmath_internal_divide
+#ifndef CERTMATH_INCLUDED_certmath_internal_divide
+#define CERTMATH_INCLUDED_certmath_internal_divide
 // Internal helper (requires caller preconditions): n / d in Q0.64, for n < d and d >= 2^63.
 CERTMATH_INTERNAL_FN uint64_t certmath_internal_divide(uint64_t n, uint64_t d) {
     const uint32_t t0 = (uint32_t)(d >> 32);
-    const uint32_t t1 = 0x69696969u - (uint32_t)(((uint64_t)(t0) * 0xf0f0f0f1u) >> 32);
-    const uint32_t t2 = (uint32_t)((((uint64_t)(t1) * ~(uint32_t)(((uint64_t)(t0) * t1) >> 32)) >> 31u));
-    const uint32_t t3 = (uint32_t)((((uint64_t)(t2) * ~(uint32_t)(((uint64_t)(t0) * t2) >> 32)) >> 31u));
-    const uint32_t t4 = (uint32_t)((((uint64_t)(t3) * ~(uint32_t)(((uint64_t)(t0) * t3) >> 32)) >> 31u)) - 2u;
-    const uint64_t t5 = (((uint64_t)((uint32_t)(n >> 32)) * t4) << 1u) + (((uint64_t)((uint32_t)(n)) * t4) >> 31u);
-    const uint64_t t6 = ((0x8000000000000000ull - certmath_internal_mulhi32(d, t4)) << 28u) - ((uint64_t)(0u) << 32 | (((uint32_t)(d) * t4) >> 4u));
-    return t5 + (certmath_internal_mulhi(t5, (t6 + (certmath_internal_mulhi(t6, t6) >> 27u))) >> 27u);
+    const uint32_t t1 = (uint32_t)((certmath_internal_uint)(UINT32_C(0x69696969)) - (uint32_t)(((uint64_t)(t0) * UINT32_C(0xf0f0f0f1)) >> 32));
+    const uint32_t t2 = (uint32_t)((((uint64_t)(t1) * ((uint32_t)~(certmath_internal_uint)((uint32_t)(((uint64_t)(t0) * t1) >> 32)))) >> UINT32_C(31)));
+    const uint32_t t3 = (uint32_t)((((uint64_t)(t2) * ((uint32_t)~(certmath_internal_uint)((uint32_t)(((uint64_t)(t0) * t2) >> 32)))) >> UINT32_C(31)));
+    const uint32_t t4 = (uint32_t)((certmath_internal_uint)((uint32_t)((((uint64_t)(t3) * ((uint32_t)~(certmath_internal_uint)((uint32_t)(((uint64_t)(t0) * t3) >> 32)))) >> UINT32_C(31)))) - UINT32_C(2));
+    const uint64_t t5 = (((uint64_t)((uint32_t)(n >> 32)) * t4) << UINT32_C(1)) + (((uint64_t)((uint32_t)(n)) * t4) >> UINT32_C(31));
+    const uint64_t t6 = ((0x8000000000000000ull - certmath_internal_mulhi32(d, t4)) << UINT32_C(28)) - ((uint64_t)(UINT32_C(0)) << 32 | (((uint32_t)((certmath_internal_uint)((uint32_t)(d)) * t4)) >> UINT32_C(4)));
+    return t5 + (certmath_internal_mulhi(t5, (t6 + (certmath_internal_mulhi(t6, t6) >> UINT32_C(27)))) >> UINT32_C(27));
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_tan_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_tan_bits
+#ifndef CERTMATH_INCLUDED_certmath_tan_bits
+#define CERTMATH_INCLUDED_certmath_tan_bits
 // Tangent, for every finite x.
 CERTMATH_INTERNAL_FN uint32_t certmath_tan_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const bool t1 = t0 < 0x39800000u;
-    const uint32_t t2 = t1 ? 0x39800000u : t0;
-    const uint32_t t3 = (t2 < 0x7f7fffffu) ? t2 : 0x7f7fffffu;
-    const uint32_t t4 = (t3 & 0x7fffffu) | 0x800000u;
-    const uint32_t t5 = (t3 >> 23u) - 115u;
-    const uint32_t t6 = t5 >> 5u;
-    const uint32_t t7 = t5 & 31u;
-    const uint32_t t8 = CERTMATH_INTERNAL_TWO_OVER_PI[(t6 + 1u)];
-    const uint32_t t9 = 31u - t7;
-    const uint32_t t10 = CERTMATH_INTERNAL_TWO_OVER_PI[(t6 + 2u)];
-    const uint32_t t11 = CERTMATH_INTERNAL_TWO_OVER_PI[(t6 + 3u)];
-    const uint64_t t12 = (uint64_t)(t4) * ((t11 << t7) | ((CERTMATH_INTERNAL_TWO_OVER_PI[(t6 + 4u)] >> 1u) >> t9));
-    const uint64_t t13 = ((uint64_t)(t4) * ((t10 << t7) | ((t11 >> 1u) >> t9))) + ((uint64_t)(0u) << 32 | (uint32_t)(t12 >> 32));
-    const uint64_t t14 = ((uint64_t)(t4) * ((t8 << t7) | ((t10 >> 1u) >> t9))) + ((uint64_t)(0u) << 32 | (uint32_t)(t13 >> 32));
-    const uint32_t t15 = (t4 * ((CERTMATH_INTERNAL_TWO_OVER_PI[t6] << t7) | ((t8 >> 1u) >> t9))) + (uint32_t)(t14 >> 32);
-    const bool t16 = !((t15 & 0x20000000u) == 0u);
-    const uint32_t t17 = t16 ? 1u : 0u;
-    const uint32_t t18 = ((t15 >> 30u) + t17) & 1u;
-    const bool t19 = !(t18 == 0u);
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const bool t1 = t0 < UINT32_C(0x39800000);
+    const uint32_t t2 = t1 ? UINT32_C(0x39800000) : t0;
+    const uint32_t t3 = (t2 < UINT32_C(0x7f7fffff)) ? t2 : UINT32_C(0x7f7fffff);
+    const uint32_t t4 = (t3 & UINT32_C(0x7fffff)) | UINT32_C(0x800000);
+    const uint32_t t5 = (uint32_t)((certmath_internal_uint)((t3 >> UINT32_C(23))) - UINT32_C(115));
+    const uint32_t t6 = t5 >> UINT32_C(5);
+    const uint32_t t7 = t5 & UINT32_C(31);
+    const uint32_t t8 = CERTMATH_INTERNAL_TWO_OVER_PI[((uint32_t)((certmath_internal_uint)(t6) + UINT32_C(1)))];
+    const uint32_t t9 = (uint32_t)((certmath_internal_uint)(UINT32_C(31)) - t7);
+    const uint32_t t10 = CERTMATH_INTERNAL_TWO_OVER_PI[((uint32_t)((certmath_internal_uint)(t6) + UINT32_C(2)))];
+    const uint32_t t11 = CERTMATH_INTERNAL_TWO_OVER_PI[((uint32_t)((certmath_internal_uint)(t6) + UINT32_C(3)))];
+    const uint64_t t12 = (uint64_t)(t4) * (((uint32_t)((certmath_internal_uint)(t11) << t7)) | ((CERTMATH_INTERNAL_TWO_OVER_PI[((uint32_t)((certmath_internal_uint)(t6) + UINT32_C(4)))] >> UINT32_C(1)) >> t9));
+    const uint64_t t13 = ((uint64_t)(t4) * (((uint32_t)((certmath_internal_uint)(t10) << t7)) | ((t11 >> UINT32_C(1)) >> t9))) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t12 >> 32));
+    const uint64_t t14 = ((uint64_t)(t4) * (((uint32_t)((certmath_internal_uint)(t8) << t7)) | ((t10 >> UINT32_C(1)) >> t9))) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t13 >> 32));
+    const uint32_t t15 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t4) * (((uint32_t)((certmath_internal_uint)(CERTMATH_INTERNAL_TWO_OVER_PI[t6]) << t7)) | ((t8 >> UINT32_C(1)) >> t9))))) + (uint32_t)(t14 >> 32));
+    const bool t16 = !((t15 & UINT32_C(0x20000000)) == UINT32_C(0));
+    const uint32_t t17 = t16 ? UINT32_C(1) : UINT32_C(0);
+    const uint32_t t18 = ((uint32_t)((certmath_internal_uint)((t15 >> UINT32_C(30))) + t17)) & UINT32_C(1);
+    const bool t19 = !(t18 == UINT32_C(0));
     const uint32_t t20 = (uint32_t)(t14);
     const uint32_t t21 = (uint32_t)(t13);
-    const uint32_t t22 = t16 ? 0xffffffffu : 0u;
-    const uint64_t t23 = (uint64_t)((((t15 << 2u) | (t20 >> 30u)) ^ t22)) << 32 | (((t20 << 2u) | (t21 >> 30u)) ^ t22);
+    const uint32_t t22 = t16 ? UINT32_C(0xffffffff) : UINT32_C(0);
+    const uint64_t t23 = (uint64_t)(((((uint32_t)((certmath_internal_uint)(t15) << UINT32_C(2))) | (t20 >> UINT32_C(30))) ^ t22)) << 32 | ((((uint32_t)((certmath_internal_uint)(t20) << UINT32_C(2))) | (t21 >> UINT32_C(30))) ^ t22);
     const uint64_t t24 = certmath_internal_mulhi(t23, t23);
     const uint32_t t25 = (uint32_t)(t24 >> 32);
-    const uint64_t t26 = (uint64_t)(t25) * (0x36dc49fu - (uint32_t)(((uint64_t)(t25) * (0x90631u - (uint32_t)(((uint64_t)(t25) * 0x12a1u) >> 32))) >> 32));
-    const uint64_t t27 = 0x1e1f506891babbull - certmath_internal_mulhi(t24, (0xd368f9510254ull - (((uint64_t)(t25) * (0xfce9c51cu - (uint32_t)(t26 >> 32))) >> 22u)));
+    const uint64_t t26 = (uint64_t)(t25) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x36dc49f)) - (uint32_t)(((uint64_t)(t25) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x90631)) - (uint32_t)(((uint64_t)(t25) * UINT32_C(0x12a1)) >> 32)))) >> 32)));
+    const uint64_t t27 = 0x1e1f506891babbull - certmath_internal_mulhi(t24, (0xd368f9510254ull - (((uint64_t)(t25) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0xfce9c51c)) - (uint32_t)(t26 >> 32)))) >> UINT32_C(22))));
     const uint64_t t28 = certmath_internal_mulhi(t24, (0x9de9e64df22ef2d2ull - certmath_internal_mulhi(t24, (0x20783e1036b58767ull - certmath_internal_mulhi(t24, (0x2aba78fc797ff40ull - certmath_internal_mulhi(t24, t27)))))));
     const uint64_t t29 = 0x8000000000000000ull - t28;
     const uint32_t t30 = certmath_internal_clz64((t23 | 1ull));
-    const uint64_t t31 = (t23 << t30) | ((uint64_t)(0u) << 32 | (uint32_t)((((uint64_t)(0u) << 32 | ((t21 << 2u) ^ t22)) << t30) >> 32));
-    const uint64_t t32 = (uint64_t)(t25) * (0x2df5b74u - (uint32_t)(((uint64_t)(t25) * (0x6abb1u - (uint32_t)(((uint64_t)(t25) * 0xc52u) >> 32))) >> 32));
-    const uint64_t t33 = 0x541e0d21fb9e0ull - certmath_internal_mulhi(t24, (0x1e3074fde887ull - (((uint64_t)(t25) * (0xf47a1a68u - (uint32_t)(t32 >> 32))) >> 25u)));
+    const uint64_t t31 = (t23 << t30) | ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)((((uint64_t)(UINT32_C(0)) << 32 | (((uint32_t)((certmath_internal_uint)(t21) << UINT32_C(2))) ^ t22)) << t30) >> 32));
+    const uint64_t t32 = (uint64_t)(t25) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x2df5b74)) - (uint32_t)(((uint64_t)(t25) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x6abb1)) - (uint32_t)(((uint64_t)(t25) * UINT32_C(0xc52)) >> 32)))) >> 32)));
+    const uint64_t t33 = 0x541e0d21fb9e0ull - certmath_internal_mulhi(t24, (0x1e3074fde887ull - (((uint64_t)(t25) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0xf47a1a68)) - (uint32_t)(t32 >> 32)))) >> UINT32_C(25))));
     const uint64_t t34 = certmath_internal_mulhi(t24, (0x52aef39896f94afbull - certmath_internal_mulhi(t24, (0xa335e33bad570e9ull - certmath_internal_mulhi(t24, (0x9969667315ec2eull - certmath_internal_mulhi(t24, t33)))))));
     const uint64_t t35 = certmath_internal_mulhi(t31, (0xc90fdaa22168c235ull - t34));
     const uint64_t t36 = t19 ? t29 : t35;
     const uint32_t t37 = certmath_internal_clz64(t36);
     const uint64_t t38 = t19 ? t35 : t29;
     const uint32_t t39 = certmath_internal_clz64(t38);
-    const uint64_t t40 = certmath_internal_divide(((t36 << t37) >> 1u), (t38 << t39));
+    const uint64_t t40 = certmath_internal_divide(((t36 << t37) >> UINT32_C(1)), (t38 << t39));
     const uint32_t t41 = certmath_internal_clz64(t40);
-    const uint32_t t42 = t39 - t37;
-    const uint32_t t43 = certmath_internal_round(((uint32_t)((t40 << t41) >> 32) >> 1u), true, (((t19 ? (t42 + t30) : (t42 - t30)) - t41) + 119u));
-    return !(t0 < 0x7f800000u) ? 0x7fc00000u : (t1 ? x : ((t43 | ((t17 ^ t18) << 31u)) ^ (x & 0x80000000u)));
+    const uint32_t t42 = (uint32_t)((certmath_internal_uint)(t39) - t37);
+    const uint32_t t43 = certmath_internal_round(((uint32_t)((t40 << t41) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t19 ? ((uint32_t)((certmath_internal_uint)(t42) + t30)) : ((uint32_t)((certmath_internal_uint)(t42) - t30)))) - t41))) + UINT32_C(119))));
+    return !(t0 < UINT32_C(0x7f800000)) ? UINT32_C(0x7fc00000) : (t1 ? x : ((t43 | ((uint32_t)((certmath_internal_uint)((t17 ^ t18)) << UINT32_C(31)))) ^ (x & UINT32_C(0x80000000))));
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_internal_half_turns
-#define CERTMATH_INTERNAL_HAVE_certmath_internal_half_turns
+#ifndef CERTMATH_INCLUDED_certmath_internal_half_turns
+#define CERTMATH_INCLUDED_certmath_internal_half_turns
 // Internal helper (requires caller preconditions): sin(pi (|x| + turn/2)), for |x| from 2^-32 up to below 2^24.
 CERTMATH_INTERNAL_FN uint32_t certmath_internal_half_turns(uint32_t ab, uint32_t turn) {
-    const uint32_t t0 = (ab < 0x2f800000u) ? 0x2f800000u : ab;
-    const uint32_t t1 = (t0 < 0x4b7fffffu) ? t0 : 0x4b7fffffu;
-    const uint64_t t2 = ((uint64_t)(0u) << 32 | ((t1 & 0x7fffffu) | 0x800000u)) << ((t1 >> 23u) - 87u);
+    const uint32_t t0 = (ab < UINT32_C(0x2f800000)) ? UINT32_C(0x2f800000) : ab;
+    const uint32_t t1 = (t0 < UINT32_C(0x4b7fffff)) ? t0 : UINT32_C(0x4b7fffff);
+    const uint64_t t2 = ((uint64_t)(UINT32_C(0)) << 32 | ((t1 & UINT32_C(0x7fffff)) | UINT32_C(0x800000))) << ((uint32_t)((certmath_internal_uint)((t1 >> UINT32_C(23))) - UINT32_C(87)));
     const uint32_t t3 = (uint32_t)(t2);
     const uint32_t t4 = (uint32_t)(t2 >> 32);
-    const bool t5 = !((t4 & 0x20000000u) == 0u);
-    const uint32_t t6 = t5 ? 0xffffffffu : 0u;
-    const uint64_t t7 = (uint64_t)((((t4 << 2u) | (t3 >> 30u)) ^ t6)) << 32 | ((t3 << 2u) ^ t6);
+    const bool t5 = !((t4 & UINT32_C(0x20000000)) == UINT32_C(0));
+    const uint32_t t6 = t5 ? UINT32_C(0xffffffff) : UINT32_C(0);
+    const uint64_t t7 = (uint64_t)(((((uint32_t)((certmath_internal_uint)(t4) << UINT32_C(2))) | (t3 >> UINT32_C(30))) ^ t6)) << 32 | (((uint32_t)((certmath_internal_uint)(t3) << UINT32_C(2))) ^ t6);
     const bool t8 = t7 == 0ull;
-    const uint32_t t9 = ((t4 >> 30u) + (t5 ? 1u : 0u)) + turn;
-    const bool t10 = (t9 & 1u) == 0u;
+    const uint32_t t9 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t4 >> UINT32_C(30))) + (t5 ? UINT32_C(1) : UINT32_C(0))))) + turn);
+    const bool t10 = (t9 & UINT32_C(1)) == UINT32_C(0);
     const bool t11 = !t10;
     const uint64_t t12 = certmath_internal_mulhi(t7, t7);
     const uint32_t t13 = (uint32_t)(t12 >> 32);
-    const uint32_t t14 = (uint32_t)(((uint64_t)(t13) * ((t11 ? 0x90631u : 0xd576u) - (uint32_t)(((uint64_t)(t13) * (t11 ? 0x12a1u : 394u)) >> 32))) >> 32);
-    const uint64_t t15 = (uint64_t)(t13) * ((t11 ? 0xfce9c51cu : 0x1e8f434du) - (uint32_t)(((uint64_t)(t13) * ((t11 ? 0x36dc49fu : 0x5beb6eu) - t14)) >> 32));
-    const uint64_t t16 = certmath_internal_mulhi(t12, ((t11 ? 0x1e1f506891babbull : 0x541e0d21fb9e0ull) - certmath_internal_mulhi(t12, ((t11 ? 0xd368f9510254ull : 0x1e3074fde887ull) - (t15 >> 22u)))));
+    const uint32_t t14 = (uint32_t)(((uint64_t)(t13) * ((uint32_t)((certmath_internal_uint)((t11 ? UINT32_C(0x90631) : UINT32_C(0xd576))) - (uint32_t)(((uint64_t)(t13) * (t11 ? UINT32_C(0x12a1) : UINT32_C(394))) >> 32)))) >> 32);
+    const uint64_t t15 = (uint64_t)(t13) * ((uint32_t)((certmath_internal_uint)((t11 ? UINT32_C(0xfce9c51c) : UINT32_C(0x1e8f434d))) - (uint32_t)(((uint64_t)(t13) * ((uint32_t)((certmath_internal_uint)((t11 ? UINT32_C(0x36dc49f) : UINT32_C(0x5beb6e))) - t14))) >> 32)));
+    const uint64_t t16 = certmath_internal_mulhi(t12, ((t11 ? 0x1e1f506891babbull : 0x541e0d21fb9e0ull) - certmath_internal_mulhi(t12, ((t11 ? 0xd368f9510254ull : 0x1e3074fde887ull) - (t15 >> UINT32_C(22))))));
     const uint64_t t17 = (t11 ? 0x9de9e64df22ef2d2ull : 0x52aef39896f94afbull) - certmath_internal_mulhi(t12, ((t11 ? 0x20783e1036b58767ull : 0xa335e33bad570e9ull) - certmath_internal_mulhi(t12, ((t11 ? 0x2aba78fc797ff40ull : 0x9969667315ec2eull) - t16))));
     const uint64_t t18 = (t11 ? 0x8000000000000000ull : 0xc90fdaa22168c235ull) - certmath_internal_mulhi(t12, t17);
     const uint64_t t19 = t8 ? 1ull : t7;
     const uint32_t t20 = certmath_internal_clz64((t19 | 1ull));
-    const uint64_t t21 = (t19 << t20) | ((uint64_t)(0u) << 32 | (uint32_t)((((uint64_t)(0u) << 32 | (0u ^ t6)) << t20) >> 32));
+    const uint64_t t21 = (t19 << t20) | ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)((((uint64_t)(UINT32_C(0)) << 32 | (UINT32_C(0) ^ t6)) << t20) >> 32));
     const uint64_t t22 = t11 ? t18 : certmath_internal_mulhi(t21, t18);
     const uint32_t t23 = certmath_internal_clz64(t22);
-    const uint32_t t24 = certmath_internal_round(((uint32_t)((t22 << t23) >> 32) >> 1u), true, (((t11 ? 0u : (0u - t20)) - t23) + 119u));
-    return (t8 && t10) ? 0u : (t24 ^ (((t9 >> 1u) ^ ((t5 && t10) ? 1u : 0u)) << 31u));
+    const uint32_t t24 = certmath_internal_round(((uint32_t)((t22 << t23) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t11 ? UINT32_C(0) : ((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t20)))) - t23))) + UINT32_C(119))));
+    return (t8 && t10) ? UINT32_C(0) : (t24 ^ ((uint32_t)((certmath_internal_uint)(((t9 >> UINT32_C(1)) ^ ((t5 && t10) ? UINT32_C(1) : UINT32_C(0)))) << UINT32_C(31))));
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_sinpi_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_sinpi_bits
+#ifndef CERTMATH_INCLUDED_certmath_sinpi_bits
+#define CERTMATH_INCLUDED_certmath_sinpi_bits
 // sin(pi x), exact at whole and half numbers.
 CERTMATH_INTERNAL_FN uint32_t certmath_sinpi_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const uint32_t t1 = x & 0x80000000u;
-    const bool t2 = t0 < 0x800000u;
-    const uint32_t t3 = certmath_internal_clz((t2 ? (t0 | 1u) : 0x800000u)) - 8u;
-    const uint64_t t4 = certmath_internal_mulhi((((uint64_t)(0u) << 32 | (((t0 << t3) & 0x7fffffu) | 0x800000u)) << 40u), 0xc90fdaa22168c235ull);
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const uint32_t t1 = x & UINT32_C(0x80000000);
+    const bool t2 = t0 < UINT32_C(0x800000);
+    const uint32_t t3 = (uint32_t)((certmath_internal_uint)(certmath_internal_clz((t2 ? (t0 | UINT32_C(1)) : UINT32_C(0x800000)))) - UINT32_C(8));
+    const uint64_t t4 = certmath_internal_mulhi((((uint64_t)(UINT32_C(0)) << 32 | ((((uint32_t)((certmath_internal_uint)(t0) << t3)) & UINT32_C(0x7fffff)) | UINT32_C(0x800000))) << UINT32_C(40)), 0xc90fdaa22168c235ull);
     const uint32_t t5 = certmath_internal_clz64(t4);
-    const uint32_t t6 = (((((t0 >> 23u) + (t2 ? 1u : 0u)) - t3) - 125u) - t5) + 119u;
-    const uint32_t t7 = (t0 < 0x2f800000u) ? certmath_internal_round(((uint32_t)((t4 << t5) >> 32) >> 1u), true, t6) : certmath_internal_half_turns(t0, 0u);
-    return !(t0 < 0x7f800000u) ? 0x7fc00000u : (((t0 == 0u) || !(t0 < 0x4b800000u)) ? t1 : (t7 ^ t1));
+    const uint32_t t6 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t0 >> UINT32_C(23))) + (t2 ? UINT32_C(1) : UINT32_C(0))))) - t3))) - UINT32_C(125)))) - t5))) + UINT32_C(119));
+    const uint32_t t7 = (t0 < UINT32_C(0x2f800000)) ? certmath_internal_round(((uint32_t)((t4 << t5) >> 32) >> UINT32_C(1)), true, t6) : certmath_internal_half_turns(t0, UINT32_C(0));
+    return !(t0 < UINT32_C(0x7f800000)) ? UINT32_C(0x7fc00000) : (((t0 == UINT32_C(0)) || !(t0 < UINT32_C(0x4b800000))) ? t1 : (t7 ^ t1));
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_cospi_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_cospi_bits
+#ifndef CERTMATH_INCLUDED_certmath_cospi_bits
+#define CERTMATH_INCLUDED_certmath_cospi_bits
 // cos(pi x), exact at whole and half numbers.
 CERTMATH_INTERNAL_FN uint32_t certmath_cospi_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    return !(t0 < 0x7f800000u) ? 0x7fc00000u : (!(t0 < 0x4b800000u) ? 0x3f800000u : certmath_internal_half_turns(t0, 1u));
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    return !(t0 < UINT32_C(0x7f800000)) ? UINT32_C(0x7fc00000) : (!(t0 < UINT32_C(0x4b800000)) ? UINT32_C(0x3f800000) : certmath_internal_half_turns(t0, UINT32_C(1)));
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_internal_inverse_root
-#define CERTMATH_INTERNAL_HAVE_certmath_internal_inverse_root
+#ifndef CERTMATH_INCLUDED_certmath_internal_inverse_root
+#define CERTMATH_INCLUDED_certmath_internal_inverse_root
 // Internal helper (requires caller preconditions): 1 / sqrt(z) in Q0.64, for z in [1, 4) in Q2.62; never too big.
 CERTMATH_INTERNAL_FN uint64_t certmath_internal_inverse_root(uint64_t z) {
     const uint32_t t0 = (uint32_t)(z >> 32);
-    const bool t1 = !(t0 < 0x80000000u);
-    const uint32_t t2 = (t1 ? 0xe4d40eeeu : 0x439cb685u) - ((uint32_t)(((uint64_t)(t0) * (t1 ? 0x33d6a869u : 0x929f16b1u)) >> 32) << 1u);
-    const uint64_t t3 = ((uint64_t)(t2) * (0xbffffffdu - (uint32_t)(((uint64_t)(t0) * (uint32_t)(((uint64_t)(t2) * t2) >> 32)) >> 32))) >> 31u;
+    const bool t1 = !(t0 < UINT32_C(0x80000000));
+    const uint32_t t2 = (uint32_t)((certmath_internal_uint)((t1 ? UINT32_C(0xe4d40eee) : UINT32_C(0x439cb685))) - ((uint32_t)((certmath_internal_uint)((uint32_t)(((uint64_t)(t0) * (t1 ? UINT32_C(0x33d6a869) : UINT32_C(0x929f16b1))) >> 32)) << UINT32_C(1))));
+    const uint64_t t3 = ((uint64_t)(t2) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0xbffffffd)) - (uint32_t)(((uint64_t)(t0) * (uint32_t)(((uint64_t)(t2) * t2) >> 32)) >> 32)))) >> UINT32_C(31);
     const uint32_t t4 = (uint32_t)(t3);
-    const uint64_t t5 = ((uint64_t)(t4) * (0xbffffffdu - (uint32_t)(((uint64_t)(t0) * (uint32_t)(((uint64_t)(t4) * t4) >> 32)) >> 32))) >> 31u;
+    const uint64_t t5 = ((uint64_t)(t4) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0xbffffffd)) - (uint32_t)(((uint64_t)(t0) * (uint32_t)(((uint64_t)(t4) * t4) >> 32)) >> 32)))) >> UINT32_C(31);
     const uint32_t t6 = (uint32_t)(t5);
-    const uint64_t t7 = ((uint64_t)(t6) * (0xbffffffdu - (uint32_t)(((uint64_t)(t0) * (uint32_t)(((uint64_t)(t6) * t6) >> 32)) >> 32))) >> 31u;
+    const uint64_t t7 = ((uint64_t)(t6) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0xbffffffd)) - (uint32_t)(((uint64_t)(t0) * (uint32_t)(((uint64_t)(t6) * t6) >> 32)) >> 32)))) >> UINT32_C(31);
     const uint32_t t8 = (uint32_t)(t7);
-    const uint64_t t9 = (0x3ffffffffffffffdull - certmath_internal_mulhi(z, ((uint64_t)(t8) * t8))) << 1u;
+    const uint64_t t9 = (0x3ffffffffffffffdull - certmath_internal_mulhi(z, ((uint64_t)(t8) * t8))) << UINT32_C(1);
     const uint64_t t10 = certmath_internal_mulhi(t9, t9);
-    return ((uint64_t)(t8) << 32 | 0u) + certmath_internal_mulhi32(((t9 + t10) + (t10 >> 1u)), t8);
+    return ((uint64_t)(t8) << 32 | UINT32_C(0)) + certmath_internal_mulhi32(((t9 + t10) + (t10 >> UINT32_C(1))), t8);
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_internal_arctan
-#define CERTMATH_INTERNAL_HAVE_certmath_internal_arctan
+#ifndef CERTMATH_INCLUDED_certmath_internal_arctan
+#define CERTMATH_INCLUDED_certmath_internal_arctan
 // Internal helper (requires caller preconditions): atan(n / d) in Q0.64, for n <= d and d from 2^60 up to below 2^61.
 CERTMATH_INTERNAL_FN uint64_t certmath_internal_arctan(uint64_t n, uint64_t d) {
     const uint32_t t0 = (uint32_t)(n >> 32);
     const uint32_t t1 = (uint32_t)(d >> 32);
-    const uint32_t t2 = t1 >> 3u;
-    const uint32_t t3 = (!(t0 < t2) ? 1u : 0u) + (!(t0 < (t2 * 3u)) ? 1u : 0u);
-    const uint32_t t4 = (t3 + (!(t0 < (t2 * 5u)) ? 1u : 0u)) + (!(t0 < (t2 * 7u)) ? 1u : 0u);
-    const uint64_t t5 = (n << 2u) - (((uint64_t)((uint32_t)(d)) * t4) + ((uint64_t)((t1 * t4)) << 32 | 0u));
-    const bool t6 = !((uint32_t)(t5 >> 32) < 0x80000000u);
-    const uint64_t t7 = (d << 2u) + (((uint64_t)((uint32_t)(n)) * t4) + ((uint64_t)((t0 * t4)) << 32 | 0u));
+    const uint32_t t2 = t1 >> UINT32_C(3);
+    const uint32_t t3 = (uint32_t)((certmath_internal_uint)((!(t0 < t2) ? UINT32_C(1) : UINT32_C(0))) + (!(t0 < ((uint32_t)((certmath_internal_uint)(t2) * UINT32_C(3)))) ? UINT32_C(1) : UINT32_C(0)));
+    const uint32_t t4 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t3) + (!(t0 < ((uint32_t)((certmath_internal_uint)(t2) * UINT32_C(5)))) ? UINT32_C(1) : UINT32_C(0))))) + (!(t0 < ((uint32_t)((certmath_internal_uint)(t2) * UINT32_C(7)))) ? UINT32_C(1) : UINT32_C(0)));
+    const uint64_t t5 = (n << UINT32_C(2)) - (((uint64_t)((uint32_t)(d)) * t4) + ((uint64_t)(((uint32_t)((certmath_internal_uint)(t1) * t4))) << 32 | UINT32_C(0)));
+    const bool t6 = !((uint32_t)(t5 >> 32) < UINT32_C(0x80000000));
+    const uint64_t t7 = (d << UINT32_C(2)) + (((uint64_t)((uint32_t)(n)) * t4) + ((uint64_t)(((uint32_t)((certmath_internal_uint)(t0) * t4))) << 32 | UINT32_C(0)));
     const uint32_t t8 = certmath_internal_clz64(t7);
     const uint64_t t9 = certmath_internal_divide(((t6 ? (0ull - t5) : t5) << t8), (t7 << t8));
     const uint64_t t10 = certmath_internal_mulhi(t9, t9);
     const uint32_t t11 = (uint32_t)(t10 >> 32);
-    const uint64_t t12 = (uint64_t)(t11) * (0x88888889u - (uint32_t)(((uint64_t)(t11) * (0x78787878u - (uint32_t)(((uint64_t)(t11) * 0x6bca1af3u) >> 32))) >> 32));
-    const uint64_t t13 = certmath_internal_mulhi32(t10, (0xba2e8ba3u - (uint32_t)(((uint64_t)(t11) * (0x9d89d89eu - (uint32_t)(t12 >> 32))) >> 32))) >> 4u;
+    const uint64_t t12 = (uint64_t)(t11) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x88888889)) - (uint32_t)(((uint64_t)(t11) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x78787878)) - (uint32_t)(((uint64_t)(t11) * UINT32_C(0x6bca1af3)) >> 32)))) >> 32)));
+    const uint64_t t13 = certmath_internal_mulhi32(t10, ((uint32_t)((certmath_internal_uint)(UINT32_C(0xba2e8ba3)) - (uint32_t)(((uint64_t)(t11) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x9d89d89e)) - (uint32_t)(t12 >> 32)))) >> 32)))) >> UINT32_C(4);
     const uint64_t t14 = 0x2aaaaaaaaaaaaaabull - certmath_internal_mulhi(t10, (0x199999999999999aull - certmath_internal_mulhi(t10, (0x1249249249249249ull - certmath_internal_mulhi(t10, (0xe38e38e38e38e39ull - t13))))));
-    const uint64_t t15 = certmath_internal_mulhi(t9, (0x8000000000000000ull - certmath_internal_mulhi(t10, t14))) << 1u;
+    const uint64_t t15 = certmath_internal_mulhi(t9, (0x8000000000000000ull - certmath_internal_mulhi(t10, t14))) << UINT32_C(1);
     return CERTMATH_INTERNAL_ATAN[t4] + (t6 ? (0ull - t15) : t15);
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_internal_arcsine
-#define CERTMATH_INTERNAL_HAVE_certmath_internal_arcsine
+#ifndef CERTMATH_INCLUDED_certmath_internal_arcsine
+#define CERTMATH_INCLUDED_certmath_internal_arcsine
 // Internal helper (requires caller preconditions): The smaller of asin(a) and acos(a), in Q0.64, for a in Q0.64 from 2^-30.
 CERTMATH_INTERNAL_FN uint64_t certmath_internal_arcsine(uint64_t a) {
-    const uint64_t t0 = a >> 3u;
+    const uint64_t t0 = a >> UINT32_C(3);
     const uint64_t t1 = 0ull - certmath_internal_mulhi(a, a);
-    const uint32_t t2 = certmath_internal_clz64(t1) & 0xfffffffeu;
+    const uint32_t t2 = certmath_internal_clz64(t1) & UINT32_C(0xfffffffe);
     const uint64_t t3 = t1 << t2;
-    const uint64_t t4 = certmath_internal_mulhi(t3, certmath_internal_inverse_root(t3)) >> ((t2 >> 1u) + 2u);
+    const uint64_t t4 = certmath_internal_mulhi(t3, certmath_internal_inverse_root(t3)) >> ((uint32_t)((certmath_internal_uint)((t2 >> UINT32_C(1))) + UINT32_C(2)));
     const bool t5 = t0 < t4;
     return certmath_internal_arctan((t5 ? t0 : t4), (t5 ? t4 : t0));
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_asin_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_asin_bits
+#ifndef CERTMATH_INCLUDED_certmath_asin_bits
+#define CERTMATH_INCLUDED_certmath_asin_bits
 // Inverse sine.
 CERTMATH_INTERNAL_FN uint32_t certmath_asin_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const uint32_t t1 = x & 0x80000000u;
-    const bool t2 = t0 < 0x39800000u;
-    const bool t3 = t0 < 0x3c800000u;
-    const uint32_t t4 = t2 ? 0x39800000u : t0;
-    const uint32_t t5 = (t4 < 0x3c800000u) ? t4 : 0x3c800000u;
-    const uint64_t t6 = (uint64_t)(0u) << 32 | ((t5 & 0x7fffffu) | 0x800000u);
-    const uint32_t t7 = t5 >> 23u;
-    const uint64_t t8 = t6 << (t7 - 86u);
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const uint32_t t1 = x & UINT32_C(0x80000000);
+    const bool t2 = t0 < UINT32_C(0x39800000);
+    const bool t3 = t0 < UINT32_C(0x3c800000);
+    const uint32_t t4 = t2 ? UINT32_C(0x39800000) : t0;
+    const uint32_t t5 = (t4 < UINT32_C(0x3c800000)) ? t4 : UINT32_C(0x3c800000);
+    const uint64_t t6 = (uint64_t)(UINT32_C(0)) << 32 | ((t5 & UINT32_C(0x7fffff)) | UINT32_C(0x800000));
+    const uint32_t t7 = t5 >> UINT32_C(23);
+    const uint64_t t8 = t6 << ((uint32_t)((certmath_internal_uint)(t7) - UINT32_C(86)));
     const uint64_t t9 = certmath_internal_mulhi(t8, t8);
-    const uint64_t t10 = 0x99999999999999aull + (certmath_internal_mulhi32(t9, (0xb6db6db7u + (uint32_t)(((uint64_t)((uint32_t)(t9 >> 32)) * 0x7c71c71cu) >> 32))) >> 5u);
-    const bool t11 = t0 < 0x3f3504f4u;
-    const uint32_t t12 = t3 ? 0x3c800000u : t0;
-    const uint32_t t13 = (t12 < 0x3f7fffffu) ? t12 : 0x3f7fffffu;
-    const uint64_t t14 = certmath_internal_arcsine((((uint64_t)(0u) << 32 | ((t13 & 0x7fffffu) | 0x800000u)) << ((t13 >> 23u) - 86u)));
-    const uint64_t t15 = t3 ? certmath_internal_mulhi((t6 << 40u), (0x8000000000000000ull + certmath_internal_mulhi(t9, (0x1555555555555555ull + certmath_internal_mulhi(t9, t10))))) : (t11 ? t14 : (0xc90fdaa22168c235ull - (t14 >> 1u)));
+    const uint64_t t10 = 0x99999999999999aull + (certmath_internal_mulhi32(t9, ((uint32_t)((certmath_internal_uint)(UINT32_C(0xb6db6db7)) + (uint32_t)(((uint64_t)((uint32_t)(t9 >> 32)) * UINT32_C(0x7c71c71c)) >> 32)))) >> UINT32_C(5));
+    const bool t11 = t0 < UINT32_C(0x3f3504f4);
+    const uint32_t t12 = t3 ? UINT32_C(0x3c800000) : t0;
+    const uint32_t t13 = (t12 < UINT32_C(0x3f7fffff)) ? t12 : UINT32_C(0x3f7fffff);
+    const uint64_t t14 = certmath_internal_arcsine((((uint64_t)(UINT32_C(0)) << 32 | ((t13 & UINT32_C(0x7fffff)) | UINT32_C(0x800000))) << ((uint32_t)((certmath_internal_uint)((t13 >> UINT32_C(23))) - UINT32_C(86)))));
+    const uint64_t t15 = t3 ? certmath_internal_mulhi((t6 << UINT32_C(40)), (0x8000000000000000ull + certmath_internal_mulhi(t9, (0x1555555555555555ull + certmath_internal_mulhi(t9, t10))))) : (t11 ? t14 : (0xc90fdaa22168c235ull - (t14 >> UINT32_C(1))));
     const uint32_t t16 = certmath_internal_clz64(t15);
-    const uint32_t t17 = certmath_internal_round(((uint32_t)((t15 << t16) >> 32) >> 1u), true, (((t3 ? (t7 - 126u) : (t11 ? 0xffffffffu : 0u)) - t16) + 119u));
-    const uint32_t t18 = (t0 == 0x3f800000u) ? (t1 | 0x3fc90fdbu) : ((0x3f800000u < t0) ? 0x7fc00000u : (t2 ? x : (t17 | t1)));
-    return (0x7f800000u < t0) ? 0x7fc00000u : t18;
+    const uint32_t t17 = certmath_internal_round(((uint32_t)((t15 << t16) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t3 ? ((uint32_t)((certmath_internal_uint)(t7) - UINT32_C(126))) : (t11 ? UINT32_C(0xffffffff) : UINT32_C(0)))) - t16))) + UINT32_C(119))));
+    const uint32_t t18 = (t0 == UINT32_C(0x3f800000)) ? (t1 | UINT32_C(0x3fc90fdb)) : ((UINT32_C(0x3f800000) < t0) ? UINT32_C(0x7fc00000) : (t2 ? x : (t17 | t1)));
+    return (UINT32_C(0x7f800000) < t0) ? UINT32_C(0x7fc00000) : t18;
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_acos_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_acos_bits
+#ifndef CERTMATH_INCLUDED_certmath_acos_bits
+#define CERTMATH_INCLUDED_certmath_acos_bits
 // Inverse cosine.
 CERTMATH_INTERNAL_FN uint32_t certmath_acos_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const bool t1 = x < 0x80000000u;
-    const uint32_t t2 = (t0 < 0x30800000u) ? 0x30800000u : t0;
-    const uint32_t t3 = (t2 < 0x3f7fffffu) ? t2 : 0x3f7fffffu;
-    const uint64_t t4 = certmath_internal_arcsine((((uint64_t)(0u) << 32 | ((t3 & 0x7fffffu) | 0x800000u)) << ((t3 >> 23u) - 86u)));
-    const uint64_t t5 = t4 >> 2u;
-    const uint64_t t6 = (t0 < 0x3f3504f4u) ? (t1 ? (0x6487ed5110b4611aull - t5) : (0x6487ed5110b4611aull + t5)) : (t1 ? t5 : (0xc90fdaa22168c235ull - t5));
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const bool t1 = x < UINT32_C(0x80000000);
+    const uint32_t t2 = (t0 < UINT32_C(0x30800000)) ? UINT32_C(0x30800000) : t0;
+    const uint32_t t3 = (t2 < UINT32_C(0x3f7fffff)) ? t2 : UINT32_C(0x3f7fffff);
+    const uint64_t t4 = certmath_internal_arcsine((((uint64_t)(UINT32_C(0)) << 32 | ((t3 & UINT32_C(0x7fffff)) | UINT32_C(0x800000))) << ((uint32_t)((certmath_internal_uint)((t3 >> UINT32_C(23))) - UINT32_C(86)))));
+    const uint64_t t5 = t4 >> UINT32_C(2);
+    const uint64_t t6 = (t0 < UINT32_C(0x3f3504f4)) ? (t1 ? (0x6487ed5110b4611aull - t5) : (0x6487ed5110b4611aull + t5)) : (t1 ? t5 : (0xc90fdaa22168c235ull - t5));
     const uint32_t t7 = certmath_internal_clz64(t6);
-    const uint32_t t8 = (t0 == 0x3f800000u) ? (t1 ? 0u : 0x40490fdbu) : certmath_internal_round(((uint32_t)((t6 << t7) >> 32) >> 1u), true, ((1u - t7) + 119u));
-    return (0x3f800000u < t0) ? 0x7fc00000u : t8;
+    const uint32_t t8 = (t0 == UINT32_C(0x3f800000)) ? (t1 ? UINT32_C(0) : UINT32_C(0x40490fdb)) : certmath_internal_round(((uint32_t)((t6 << t7) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(1)) - t7))) + UINT32_C(119))));
+    return (UINT32_C(0x3f800000) < t0) ? UINT32_C(0x7fc00000) : t8;
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_atan_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_atan_bits
+#ifndef CERTMATH_INCLUDED_certmath_atan_bits
+#define CERTMATH_INCLUDED_certmath_atan_bits
 // Inverse tangent.
 CERTMATH_INTERNAL_FN uint32_t certmath_atan_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const bool t1 = t0 < 0x39800000u;
-    const bool t2 = t0 < 0x3c800000u;
-    const uint32_t t3 = t1 ? 0x39800000u : t0;
-    const uint32_t t4 = (t3 < 0x3c800000u) ? t3 : 0x3c800000u;
-    const uint64_t t5 = (uint64_t)(0u) << 32 | ((t4 & 0x7fffffu) | 0x800000u);
-    const uint32_t t6 = t4 >> 23u;
-    const uint64_t t7 = t5 << (t6 - 86u);
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const bool t1 = t0 < UINT32_C(0x39800000);
+    const bool t2 = t0 < UINT32_C(0x3c800000);
+    const uint32_t t3 = t1 ? UINT32_C(0x39800000) : t0;
+    const uint32_t t4 = (t3 < UINT32_C(0x3c800000)) ? t3 : UINT32_C(0x3c800000);
+    const uint64_t t5 = (uint64_t)(UINT32_C(0)) << 32 | ((t4 & UINT32_C(0x7fffff)) | UINT32_C(0x800000));
+    const uint32_t t6 = t4 >> UINT32_C(23);
+    const uint64_t t7 = t5 << ((uint32_t)((certmath_internal_uint)(t6) - UINT32_C(86)));
     const uint64_t t8 = certmath_internal_mulhi(t7, t7);
     const uint32_t t9 = (uint32_t)(t8 >> 32);
-    const uint64_t t10 = certmath_internal_mulhi32(t8, (0x92492492u - (uint32_t)(((uint64_t)(t9) * (0x71c71c72u - (uint32_t)(((uint64_t)(t9) * 0x5d1745d1u) >> 32))) >> 32)));
-    const uint64_t t11 = certmath_internal_mulhi((t5 << 40u), (0x8000000000000000ull - certmath_internal_mulhi(t8, (0x2aaaaaaaaaaaaaabull - certmath_internal_mulhi(t8, (0x199999999999999aull - (t10 >> 3u)))))));
-    const bool t12 = !(t0 < 0x3f800000u);
-    const uint32_t t13 = t2 ? 0x3c800000u : t0;
-    const uint32_t t14 = (t13 < 0x7f7fffffu) ? t13 : 0x7f7fffffu;
-    const uint32_t t15 = t14 >> 23u;
-    const bool t16 = t15 < 127u;
-    const uint32_t t17 = t16 ? 0u : (t15 - 127u);
-    const uint64_t t18 = ((uint64_t)(0u) << 32 | ((t14 & 0x7fffffu) | 0x800000u)) << 37u;
-    const uint64_t t19 = t12 ? (0x1000000000000000ull >> ((t17 < 63u) ? t17 : 63u)) : (t18 >> (t16 ? (127u - t15) : 0u));
+    const uint64_t t10 = certmath_internal_mulhi32(t8, ((uint32_t)((certmath_internal_uint)(UINT32_C(0x92492492)) - (uint32_t)(((uint64_t)(t9) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x71c71c72)) - (uint32_t)(((uint64_t)(t9) * UINT32_C(0x5d1745d1)) >> 32)))) >> 32))));
+    const uint64_t t11 = certmath_internal_mulhi((t5 << UINT32_C(40)), (0x8000000000000000ull - certmath_internal_mulhi(t8, (0x2aaaaaaaaaaaaaabull - certmath_internal_mulhi(t8, (0x199999999999999aull - (t10 >> UINT32_C(3))))))));
+    const bool t12 = !(t0 < UINT32_C(0x3f800000));
+    const uint32_t t13 = t2 ? UINT32_C(0x3c800000) : t0;
+    const uint32_t t14 = (t13 < UINT32_C(0x7f7fffff)) ? t13 : UINT32_C(0x7f7fffff);
+    const uint32_t t15 = t14 >> UINT32_C(23);
+    const bool t16 = t15 < UINT32_C(127);
+    const uint32_t t17 = t16 ? UINT32_C(0) : ((uint32_t)((certmath_internal_uint)(t15) - UINT32_C(127)));
+    const uint64_t t18 = ((uint64_t)(UINT32_C(0)) << 32 | ((t14 & UINT32_C(0x7fffff)) | UINT32_C(0x800000))) << UINT32_C(37);
+    const uint64_t t19 = t12 ? (0x1000000000000000ull >> ((t17 < UINT32_C(63)) ? t17 : UINT32_C(63))) : (t18 >> (t16 ? ((uint32_t)((certmath_internal_uint)(UINT32_C(127)) - t15)) : UINT32_C(0)));
     const uint64_t t20 = certmath_internal_arctan(t19, (t12 ? t18 : 0x1000000000000000ull));
-    const uint64_t t21 = t2 ? t11 : (t12 ? (0xc90fdaa22168c235ull - (t20 >> 1u)) : t20);
+    const uint64_t t21 = t2 ? t11 : (t12 ? (0xc90fdaa22168c235ull - (t20 >> UINT32_C(1))) : t20);
     const uint32_t t22 = certmath_internal_clz64(t21);
-    const uint32_t t23 = certmath_internal_round(((uint32_t)((t21 << t22) >> 32) >> 1u), true, (((t2 ? (t6 - 126u) : (t12 ? 0u : 0xffffffffu)) - t22) + 119u));
-    return (0x7f800000u < t0) ? 0x7fc00000u : (t1 ? x : (t23 | (x & 0x80000000u)));
+    const uint32_t t23 = certmath_internal_round(((uint32_t)((t21 << t22) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t2 ? ((uint32_t)((certmath_internal_uint)(t6) - UINT32_C(126))) : (t12 ? UINT32_C(0) : UINT32_C(0xffffffff)))) - t22))) + UINT32_C(119))));
+    return (UINT32_C(0x7f800000) < t0) ? UINT32_C(0x7fc00000) : (t1 ? x : (t23 | (x & UINT32_C(0x80000000))));
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_sinh_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_sinh_bits
+#ifndef CERTMATH_INCLUDED_certmath_sinh_bits
+#define CERTMATH_INCLUDED_certmath_sinh_bits
 // Hyperbolic sine.
 CERTMATH_INTERNAL_FN uint32_t certmath_sinh_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const uint32_t t1 = x & 0x80000000u;
-    const bool t2 = t0 < 0x39800000u;
-    const bool t3 = t0 < 0x3c800000u;
-    const uint32_t t4 = t2 ? 0x39800000u : t0;
-    const uint32_t t5 = (t4 < 0x3c800000u) ? t4 : 0x3c800000u;
-    const uint64_t t6 = (uint64_t)(0u) << 32 | ((t5 & 0x7fffffu) | 0x800000u);
-    const uint32_t t7 = t5 >> 23u;
-    const uint64_t t8 = t6 << (t7 - 86u);
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const uint32_t t1 = x & UINT32_C(0x80000000);
+    const bool t2 = t0 < UINT32_C(0x39800000);
+    const bool t3 = t0 < UINT32_C(0x3c800000);
+    const uint32_t t4 = t2 ? UINT32_C(0x39800000) : t0;
+    const uint32_t t5 = (t4 < UINT32_C(0x3c800000)) ? t4 : UINT32_C(0x3c800000);
+    const uint64_t t6 = (uint64_t)(UINT32_C(0)) << 32 | ((t5 & UINT32_C(0x7fffff)) | UINT32_C(0x800000));
+    const uint32_t t7 = t5 >> UINT32_C(23);
+    const uint64_t t8 = t6 << ((uint32_t)((certmath_internal_uint)(t7) - UINT32_C(86)));
     const uint64_t t9 = certmath_internal_mulhi(t8, t8);
-    const uint64_t t10 = 0x1555555555555555ull + (certmath_internal_mulhi32(t9, (0x88888889u + (uint32_t)(((uint64_t)((uint32_t)(t9 >> 32)) * 0x3403403u) >> 32))) >> 7u);
-    const uint32_t t11 = (t4 < 0x42b2d4fcu) ? t4 : 0x42b2d4fcu;
-    const uint32_t t12 = (t11 & 0x7fffffu) | 0x800000u;
-    const uint64_t t13 = ((uint64_t)(t12) * 0x5c17f0bbu) + ((uint64_t)(0u) << 32 | (uint32_t)(((uint64_t)(t12) * 0xbe87fed0u) >> 32));
-    const uint64_t t14 = ((uint64_t)(t12) * 0xb8aa3b29u) + ((uint64_t)(0u) << 32 | (uint32_t)(t13 >> 32));
-    const uint32_t t15 = 149u - (t11 >> 23u);
-    const uint64_t t16 = (uint64_t)(0u) << 32 | (uint32_t)(t14 >> 32);
-    const uint64_t t17 = (((uint64_t)((uint32_t)(t14)) << 32 | (uint32_t)(t13)) >> t15) | (t16 << (64u - t15));
+    const uint64_t t10 = 0x1555555555555555ull + (certmath_internal_mulhi32(t9, ((uint32_t)((certmath_internal_uint)(UINT32_C(0x88888889)) + (uint32_t)(((uint64_t)((uint32_t)(t9 >> 32)) * UINT32_C(0x3403403)) >> 32)))) >> UINT32_C(7));
+    const uint32_t t11 = (t4 < UINT32_C(0x42b2d4fc)) ? t4 : UINT32_C(0x42b2d4fc);
+    const uint32_t t12 = (t11 & UINT32_C(0x7fffff)) | UINT32_C(0x800000);
+    const uint64_t t13 = ((uint64_t)(t12) * UINT32_C(0x5c17f0bb)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(((uint64_t)(t12) * UINT32_C(0xbe87fed0)) >> 32));
+    const uint64_t t14 = ((uint64_t)(t12) * UINT32_C(0xb8aa3b29)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t13 >> 32));
+    const uint32_t t15 = (uint32_t)((certmath_internal_uint)(UINT32_C(149)) - (t11 >> UINT32_C(23)));
+    const uint64_t t16 = (uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t14 >> 32);
+    const uint64_t t17 = (((uint64_t)((uint32_t)(t14)) << 32 | (uint32_t)(t13)) >> t15) | (t16 << ((uint32_t)((certmath_internal_uint)(UINT32_C(64)) - t15)));
     const uint32_t t18 = (uint32_t)((t16 >> t15));
-    const uint32_t t19 = (t18 - ((0u - t18) - (!(t17 == 0ull) ? 1u : 0u))) + 1u;
-    const uint64_t t20 = (certmath_internal_pow2(t17) >> 1u) - (certmath_internal_pow2((0ull - t17)) >> ((t19 < 63u) ? t19 : 63u));
-    const uint64_t t21 = t3 ? certmath_internal_mulhi((t6 << 40u), (0x8000000000000000ull + certmath_internal_mulhi(t9, t10))) : t20;
+    const uint32_t t19 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t18) - ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t18))) - (!(t17 == 0ull) ? UINT32_C(1) : UINT32_C(0))))))) + UINT32_C(1));
+    const uint64_t t20 = (certmath_internal_pow2(t17) >> UINT32_C(1)) - (certmath_internal_pow2((0ull - t17)) >> ((t19 < UINT32_C(63)) ? t19 : UINT32_C(63)));
+    const uint64_t t21 = t3 ? certmath_internal_mulhi((t6 << UINT32_C(40)), (0x8000000000000000ull + certmath_internal_mulhi(t9, t10))) : t20;
     const uint32_t t22 = certmath_internal_clz64(t21);
-    const uint32_t t23 = certmath_internal_round(((uint32_t)((t21 << t22) >> 32) >> 1u), true, (((t3 ? (t7 - 126u) : t18) - t22) + 119u));
-    return (0x7f800000u < t0) ? 0x7fc00000u : (!(t0 < 0x42b2d4fdu) ? (t1 | 0x7f800000u) : (t2 ? x : (t23 | t1)));
+    const uint32_t t23 = certmath_internal_round(((uint32_t)((t21 << t22) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t3 ? ((uint32_t)((certmath_internal_uint)(t7) - UINT32_C(126))) : t18)) - t22))) + UINT32_C(119))));
+    return (UINT32_C(0x7f800000) < t0) ? UINT32_C(0x7fc00000) : (!(t0 < UINT32_C(0x42b2d4fd)) ? (t1 | UINT32_C(0x7f800000)) : (t2 ? x : (t23 | t1)));
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_cosh_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_cosh_bits
+#ifndef CERTMATH_INCLUDED_certmath_cosh_bits
+#define CERTMATH_INCLUDED_certmath_cosh_bits
 // Hyperbolic cosine.
 CERTMATH_INTERNAL_FN uint32_t certmath_cosh_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const bool t1 = t0 < 0x39800000u;
-    const uint32_t t2 = t1 ? 0x39800000u : t0;
-    const uint32_t t3 = (t2 < 0x42b2d4fcu) ? t2 : 0x42b2d4fcu;
-    const uint32_t t4 = (t3 & 0x7fffffu) | 0x800000u;
-    const uint64_t t5 = ((uint64_t)(t4) * 0x5c17f0bbu) + ((uint64_t)(0u) << 32 | (uint32_t)(((uint64_t)(t4) * 0xbe87fed0u) >> 32));
-    const uint64_t t6 = ((uint64_t)(t4) * 0xb8aa3b29u) + ((uint64_t)(0u) << 32 | (uint32_t)(t5 >> 32));
-    const uint32_t t7 = 149u - (t3 >> 23u);
-    const uint64_t t8 = (uint64_t)(0u) << 32 | (uint32_t)(t6 >> 32);
-    const uint64_t t9 = (((uint64_t)((uint32_t)(t6)) << 32 | (uint32_t)(t5)) >> t7) | (t8 << (64u - t7));
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const bool t1 = t0 < UINT32_C(0x39800000);
+    const uint32_t t2 = t1 ? UINT32_C(0x39800000) : t0;
+    const uint32_t t3 = (t2 < UINT32_C(0x42b2d4fc)) ? t2 : UINT32_C(0x42b2d4fc);
+    const uint32_t t4 = (t3 & UINT32_C(0x7fffff)) | UINT32_C(0x800000);
+    const uint64_t t5 = ((uint64_t)(t4) * UINT32_C(0x5c17f0bb)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(((uint64_t)(t4) * UINT32_C(0xbe87fed0)) >> 32));
+    const uint64_t t6 = ((uint64_t)(t4) * UINT32_C(0xb8aa3b29)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t5 >> 32));
+    const uint32_t t7 = (uint32_t)((certmath_internal_uint)(UINT32_C(149)) - (t3 >> UINT32_C(23)));
+    const uint64_t t8 = (uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t6 >> 32);
+    const uint64_t t9 = (((uint64_t)((uint32_t)(t6)) << 32 | (uint32_t)(t5)) >> t7) | (t8 << ((uint32_t)((certmath_internal_uint)(UINT32_C(64)) - t7)));
     const uint32_t t10 = (uint32_t)((t8 >> t7));
-    const uint32_t t11 = (t10 - ((0u - t10) - (!(t9 == 0ull) ? 1u : 0u))) + 1u;
-    const uint64_t t12 = (certmath_internal_pow2(t9) >> 1u) + (certmath_internal_pow2((0ull - t9)) >> ((t11 < 63u) ? t11 : 63u));
+    const uint32_t t11 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t10) - ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t10))) - (!(t9 == 0ull) ? UINT32_C(1) : UINT32_C(0))))))) + UINT32_C(1));
+    const uint64_t t12 = (certmath_internal_pow2(t9) >> UINT32_C(1)) + (certmath_internal_pow2((0ull - t9)) >> ((t11 < UINT32_C(63)) ? t11 : UINT32_C(63)));
     const uint32_t t13 = certmath_internal_clz64(t12);
-    const uint32_t t14 = !(t0 < 0x42b2d4fdu) ? 0x7f800000u : certmath_internal_round(((uint32_t)((t12 << t13) >> 32) >> 1u), true, ((t10 - t13) + 119u));
-    return (0x7f800000u < t0) ? 0x7fc00000u : (t1 ? 0x3f800000u : t14);
+    const uint32_t t14 = !(t0 < UINT32_C(0x42b2d4fd)) ? UINT32_C(0x7f800000) : certmath_internal_round(((uint32_t)((t12 << t13) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t10) - t13))) + UINT32_C(119))));
+    return (UINT32_C(0x7f800000) < t0) ? UINT32_C(0x7fc00000) : (t1 ? UINT32_C(0x3f800000) : t14);
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_tanh_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_tanh_bits
+#ifndef CERTMATH_INCLUDED_certmath_tanh_bits
+#define CERTMATH_INCLUDED_certmath_tanh_bits
 // Hyperbolic tangent.
 CERTMATH_INTERNAL_FN uint32_t certmath_tanh_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const bool t1 = t0 < 0x39800000u;
-    const bool t2 = t0 < 0x3c800000u;
-    const uint32_t t3 = t1 ? 0x39800000u : t0;
-    const uint32_t t4 = (t3 < 0x3c800000u) ? t3 : 0x3c800000u;
-    const uint64_t t5 = (uint64_t)(0u) << 32 | ((t4 & 0x7fffffu) | 0x800000u);
-    const uint32_t t6 = t4 >> 23u;
-    const uint64_t t7 = t5 << (t6 - 86u);
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const bool t1 = t0 < UINT32_C(0x39800000);
+    const bool t2 = t0 < UINT32_C(0x3c800000);
+    const uint32_t t3 = t1 ? UINT32_C(0x39800000) : t0;
+    const uint32_t t4 = (t3 < UINT32_C(0x3c800000)) ? t3 : UINT32_C(0x3c800000);
+    const uint64_t t5 = (uint64_t)(UINT32_C(0)) << 32 | ((t4 & UINT32_C(0x7fffff)) | UINT32_C(0x800000));
+    const uint32_t t6 = t4 >> UINT32_C(23);
+    const uint64_t t7 = t5 << ((uint32_t)((certmath_internal_uint)(t6) - UINT32_C(86)));
     const uint64_t t8 = certmath_internal_mulhi(t7, t7);
-    const uint64_t t9 = 0x1111111111111111ull - (certmath_internal_mulhi32(t8, (0xdd0dd0ddu - (uint32_t)(((uint64_t)((uint32_t)(t8 >> 32)) * 0x5993d221u) >> 32))) >> 5u);
-    const uint32_t t10 = t2 ? 0x3c800000u : t0;
-    const uint32_t t11 = (t10 < 0x41200000u) ? t10 : 0x41200000u;
-    const uint32_t t12 = (t11 & 0x7fffffu) | 0x800000u;
-    const uint64_t t13 = ((uint64_t)(t12) * 0x5c17f0bbu) + ((uint64_t)(0u) << 32 | (uint32_t)(((uint64_t)(t12) * 0xbe87fed0u) >> 32));
-    const uint64_t t14 = ((uint64_t)(t12) * 0xb8aa3b29u) + ((uint64_t)(0u) << 32 | (uint32_t)(t13 >> 32));
-    const uint32_t t15 = 149u - ((t11 >> 23u) + 1u);
-    const uint64_t t16 = (uint64_t)(0u) << 32 | (uint32_t)(t14 >> 32);
-    const uint64_t t17 = (((uint64_t)((uint32_t)(t14)) << 32 | (uint32_t)(t13)) >> t15) | (t16 << (64u - t15));
-    const uint32_t t18 = (0u - (uint32_t)((t16 >> t15))) - (!(t17 == 0ull) ? 1u : 0u);
-    const uint64_t t19 = certmath_internal_pow2((0ull - t17)) >> (0u - t18);
-    const uint64_t t20 = t2 ? certmath_internal_mulhi((t5 << 40u), (0x8000000000000000ull - certmath_internal_mulhi(t8, (0x2aaaaaaaaaaaaaabull - certmath_internal_mulhi(t8, t9))))) : certmath_internal_divide((0x8000000000000000ull - t19), (0x8000000000000000ull + t19));
+    const uint64_t t9 = 0x1111111111111111ull - (certmath_internal_mulhi32(t8, ((uint32_t)((certmath_internal_uint)(UINT32_C(0xdd0dd0dd)) - (uint32_t)(((uint64_t)((uint32_t)(t8 >> 32)) * UINT32_C(0x5993d221)) >> 32)))) >> UINT32_C(5));
+    const uint32_t t10 = t2 ? UINT32_C(0x3c800000) : t0;
+    const uint32_t t11 = (t10 < UINT32_C(0x41200000)) ? t10 : UINT32_C(0x41200000);
+    const uint32_t t12 = (t11 & UINT32_C(0x7fffff)) | UINT32_C(0x800000);
+    const uint64_t t13 = ((uint64_t)(t12) * UINT32_C(0x5c17f0bb)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(((uint64_t)(t12) * UINT32_C(0xbe87fed0)) >> 32));
+    const uint64_t t14 = ((uint64_t)(t12) * UINT32_C(0xb8aa3b29)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t13 >> 32));
+    const uint32_t t15 = (uint32_t)((certmath_internal_uint)(UINT32_C(149)) - ((uint32_t)((certmath_internal_uint)((t11 >> UINT32_C(23))) + UINT32_C(1))));
+    const uint64_t t16 = (uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t14 >> 32);
+    const uint64_t t17 = (((uint64_t)((uint32_t)(t14)) << 32 | (uint32_t)(t13)) >> t15) | (t16 << ((uint32_t)((certmath_internal_uint)(UINT32_C(64)) - t15)));
+    const uint32_t t18 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - (uint32_t)((t16 >> t15))))) - (!(t17 == 0ull) ? UINT32_C(1) : UINT32_C(0)));
+    const uint64_t t19 = certmath_internal_pow2((0ull - t17)) >> ((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t18));
+    const uint64_t t20 = t2 ? certmath_internal_mulhi((t5 << UINT32_C(40)), (0x8000000000000000ull - certmath_internal_mulhi(t8, (0x2aaaaaaaaaaaaaabull - certmath_internal_mulhi(t8, t9))))) : certmath_internal_divide((0x8000000000000000ull - t19), (0x8000000000000000ull + t19));
     const uint32_t t21 = certmath_internal_clz64(t20);
-    const uint32_t t22 = certmath_internal_round(((uint32_t)((t20 << t21) >> 32) >> 1u), true, (((t2 ? (t6 - 126u) : 0xffffffffu) - t21) + 119u));
-    return (0x7f800000u < t0) ? 0x7fc00000u : (t1 ? x : (t22 | (x & 0x80000000u)));
+    const uint32_t t22 = certmath_internal_round(((uint32_t)((t20 << t21) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t2 ? ((uint32_t)((certmath_internal_uint)(t6) - UINT32_C(126))) : UINT32_C(0xffffffff))) - t21))) + UINT32_C(119))));
+    return (UINT32_C(0x7f800000) < t0) ? UINT32_C(0x7fc00000) : (t1 ? x : (t22 | (x & UINT32_C(0x80000000))));
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_asinh_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_asinh_bits
+#ifndef CERTMATH_INCLUDED_certmath_asinh_bits
+#define CERTMATH_INCLUDED_certmath_asinh_bits
 // Inverse hyperbolic sine.
 CERTMATH_INTERNAL_FN uint32_t certmath_asinh_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const bool t1 = t0 < 0x39800000u;
-    const bool t2 = t0 < 0x3c800000u;
-    const uint32_t t3 = t1 ? 0x39800000u : t0;
-    const uint32_t t4 = (t3 < 0x3c800000u) ? t3 : 0x3c800000u;
-    const uint64_t t5 = (uint64_t)(0u) << 32 | ((t4 & 0x7fffffu) | 0x800000u);
-    const uint32_t t6 = t4 >> 23u;
-    const uint64_t t7 = t5 << (t6 - 86u);
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const bool t1 = t0 < UINT32_C(0x39800000);
+    const bool t2 = t0 < UINT32_C(0x3c800000);
+    const uint32_t t3 = t1 ? UINT32_C(0x39800000) : t0;
+    const uint32_t t4 = (t3 < UINT32_C(0x3c800000)) ? t3 : UINT32_C(0x3c800000);
+    const uint64_t t5 = (uint64_t)(UINT32_C(0)) << 32 | ((t4 & UINT32_C(0x7fffff)) | UINT32_C(0x800000));
+    const uint32_t t6 = t4 >> UINT32_C(23);
+    const uint64_t t7 = t5 << ((uint32_t)((certmath_internal_uint)(t6) - UINT32_C(86)));
     const uint64_t t8 = certmath_internal_mulhi(t7, t7);
-    const uint64_t t9 = 0x99999999999999aull - (certmath_internal_mulhi32(t8, (0xb6db6db7u - (uint32_t)(((uint64_t)((uint32_t)(t8 >> 32)) * 0x7c71c71cu) >> 32))) >> 5u);
-    const uint32_t t10 = t2 ? 0x3c800000u : t0;
-    const uint32_t t11 = (t10 < 0x7f7fffffu) ? t10 : 0x7f7fffffu;
-    const uint32_t t12 = t11 >> 23u;
-    const bool t13 = t12 < 127u;
-    const uint32_t t14 = t13 ? 0u : (t12 - 127u);
-    const uint32_t t15 = (t11 & 0x7fffffu) | 0x800000u;
-    const uint32_t t16 = t13 ? (127u - t12) : 0u;
-    const uint32_t t17 = t14 << 1u;
-    const uint64_t t18 = ((((uint64_t)(t15) * t15) << 14u) >> (t16 << 1u)) + (0x1000000000000000ull >> ((t17 < 63u) ? t17 : 63u));
-    const uint32_t t19 = certmath_internal_clz64(t18) & 0xfffffffeu;
+    const uint64_t t9 = 0x99999999999999aull - (certmath_internal_mulhi32(t8, ((uint32_t)((certmath_internal_uint)(UINT32_C(0xb6db6db7)) - (uint32_t)(((uint64_t)((uint32_t)(t8 >> 32)) * UINT32_C(0x7c71c71c)) >> 32)))) >> UINT32_C(5));
+    const uint32_t t10 = t2 ? UINT32_C(0x3c800000) : t0;
+    const uint32_t t11 = (t10 < UINT32_C(0x7f7fffff)) ? t10 : UINT32_C(0x7f7fffff);
+    const uint32_t t12 = t11 >> UINT32_C(23);
+    const bool t13 = t12 < UINT32_C(127);
+    const uint32_t t14 = t13 ? UINT32_C(0) : ((uint32_t)((certmath_internal_uint)(t12) - UINT32_C(127)));
+    const uint32_t t15 = (t11 & UINT32_C(0x7fffff)) | UINT32_C(0x800000);
+    const uint32_t t16 = t13 ? ((uint32_t)((certmath_internal_uint)(UINT32_C(127)) - t12)) : UINT32_C(0);
+    const uint32_t t17 = (uint32_t)((certmath_internal_uint)(t14) << UINT32_C(1));
+    const uint64_t t18 = ((((uint64_t)(t15) * t15) << UINT32_C(14)) >> ((uint32_t)((certmath_internal_uint)(t16) << UINT32_C(1)))) + (0x1000000000000000ull >> ((t17 < UINT32_C(63)) ? t17 : UINT32_C(63)));
+    const uint32_t t19 = certmath_internal_clz64(t18) & UINT32_C(0xfffffffe);
     const uint64_t t20 = t18 << t19;
-    const uint64_t t21 = ((((uint64_t)(0u) << 32 | t15) << 38u) >> t16) + (certmath_internal_mulhi(t20, certmath_internal_inverse_root(t20)) >> (t19 >> 1u));
+    const uint64_t t21 = ((((uint64_t)(UINT32_C(0)) << 32 | t15) << UINT32_C(38)) >> t16) + (certmath_internal_mulhi(t20, certmath_internal_inverse_root(t20)) >> (t19 >> UINT32_C(1)));
     const uint32_t t22 = certmath_internal_clz64(t21);
-    const uint32_t t23 = (t14 + 2u) - t22;
-    const bool t24 = !(t23 == 0u);
+    const uint32_t t23 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t14) + UINT32_C(2)))) - t22);
+    const bool t24 = !(t23 == UINT32_C(0));
     const uint64_t t25 = certmath_internal_log2_fraction((t21 << t22));
-    const uint32_t t26 = certmath_internal_clz((t23 | 1u));
-    const uint32_t t27 = 31u - t26;
-    const uint64_t t28 = (((uint64_t)(t23) << 32 | (uint32_t)(t25 >> 32)) << t26) | ((uint64_t)(0u) << 32 | (((uint32_t)(t25) >> 1u) >> t27));
-    const uint64_t t29 = t2 ? certmath_internal_mulhi((t5 << 40u), (0x8000000000000000ull - certmath_internal_mulhi(t8, (0x1555555555555555ull - certmath_internal_mulhi(t8, t9))))) : certmath_internal_mulhi((t24 ? t28 : t25), 0xb17217f7d1cf79acull);
+    const uint32_t t26 = certmath_internal_clz((t23 | UINT32_C(1)));
+    const uint32_t t27 = (uint32_t)((certmath_internal_uint)(UINT32_C(31)) - t26);
+    const uint64_t t28 = (((uint64_t)(t23) << 32 | (uint32_t)(t25 >> 32)) << t26) | ((uint64_t)(UINT32_C(0)) << 32 | (((uint32_t)(t25) >> UINT32_C(1)) >> t27));
+    const uint64_t t29 = t2 ? certmath_internal_mulhi((t5 << UINT32_C(40)), (0x8000000000000000ull - certmath_internal_mulhi(t8, (0x1555555555555555ull - certmath_internal_mulhi(t8, t9))))) : certmath_internal_mulhi((t24 ? t28 : t25), 0xb17217f7d1cf79acull);
     const uint32_t t30 = certmath_internal_clz64(t29);
-    const uint32_t t31 = certmath_internal_round(((uint32_t)((t29 << t30) >> 32) >> 1u), true, (((t2 ? (t6 - 126u) : (t24 ? t27 : 0xffffffffu)) - t30) + 119u));
-    return (0x7f800000u < t0) ? 0x7fc00000u : ((t0 == 0x7f800000u) ? x : (t1 ? x : (t31 | (x & 0x80000000u))));
+    const uint32_t t31 = certmath_internal_round(((uint32_t)((t29 << t30) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t2 ? ((uint32_t)((certmath_internal_uint)(t6) - UINT32_C(126))) : (t24 ? t27 : UINT32_C(0xffffffff)))) - t30))) + UINT32_C(119))));
+    return (UINT32_C(0x7f800000) < t0) ? UINT32_C(0x7fc00000) : ((t0 == UINT32_C(0x7f800000)) ? x : (t1 ? x : (t31 | (x & UINT32_C(0x80000000)))));
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_acosh_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_acosh_bits
+#ifndef CERTMATH_INCLUDED_certmath_acosh_bits
+#define CERTMATH_INCLUDED_certmath_acosh_bits
 // Inverse hyperbolic cosine.
 CERTMATH_INTERNAL_FN uint32_t certmath_acosh_bits(uint32_t x) {
-    const uint32_t t0 = (x < 0x3f800001u) ? 0x3f800001u : x;
-    const uint32_t t1 = (t0 < 0x7f7fffffu) ? t0 : 0x7f7fffffu;
-    const uint32_t t2 = t1 >> 23u;
-    const bool t3 = t2 < 127u;
-    const uint32_t t4 = t3 ? 0u : (t2 - 127u);
-    const uint32_t t5 = (t1 & 0x7fffffu) | 0x800000u;
-    const uint32_t t6 = t3 ? (127u - t2) : 0u;
-    const uint32_t t7 = t4 << 1u;
-    const uint64_t t8 = ((((uint64_t)(t5) * t5) << 14u) >> (t6 << 1u)) - (0x1000000000000000ull >> ((t7 < 63u) ? t7 : 63u));
-    const uint32_t t9 = certmath_internal_clz64(t8) & 0xfffffffeu;
+    const uint32_t t0 = (x < UINT32_C(0x3f800001)) ? UINT32_C(0x3f800001) : x;
+    const uint32_t t1 = (t0 < UINT32_C(0x7f7fffff)) ? t0 : UINT32_C(0x7f7fffff);
+    const uint32_t t2 = t1 >> UINT32_C(23);
+    const bool t3 = t2 < UINT32_C(127);
+    const uint32_t t4 = t3 ? UINT32_C(0) : ((uint32_t)((certmath_internal_uint)(t2) - UINT32_C(127)));
+    const uint32_t t5 = (t1 & UINT32_C(0x7fffff)) | UINT32_C(0x800000);
+    const uint32_t t6 = t3 ? ((uint32_t)((certmath_internal_uint)(UINT32_C(127)) - t2)) : UINT32_C(0);
+    const uint32_t t7 = (uint32_t)((certmath_internal_uint)(t4) << UINT32_C(1));
+    const uint64_t t8 = ((((uint64_t)(t5) * t5) << UINT32_C(14)) >> ((uint32_t)((certmath_internal_uint)(t6) << UINT32_C(1)))) - (0x1000000000000000ull >> ((t7 < UINT32_C(63)) ? t7 : UINT32_C(63)));
+    const uint32_t t9 = certmath_internal_clz64(t8) & UINT32_C(0xfffffffe);
     const uint64_t t10 = t8 << t9;
-    const uint64_t t11 = ((((uint64_t)(0u) << 32 | t5) << 38u) >> t6) + (certmath_internal_mulhi(t10, certmath_internal_inverse_root(t10)) >> (t9 >> 1u));
+    const uint64_t t11 = ((((uint64_t)(UINT32_C(0)) << 32 | t5) << UINT32_C(38)) >> t6) + (certmath_internal_mulhi(t10, certmath_internal_inverse_root(t10)) >> (t9 >> UINT32_C(1)));
     const uint32_t t12 = certmath_internal_clz64(t11);
-    const uint32_t t13 = (t4 + 2u) - t12;
-    const bool t14 = !(t13 == 0u);
+    const uint32_t t13 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t4) + UINT32_C(2)))) - t12);
+    const bool t14 = !(t13 == UINT32_C(0));
     const uint64_t t15 = certmath_internal_log2_fraction((t11 << t12));
-    const uint32_t t16 = certmath_internal_clz((t13 | 1u));
-    const uint32_t t17 = 31u - t16;
-    const uint64_t t18 = (((uint64_t)(t13) << 32 | (uint32_t)(t15 >> 32)) << t16) | ((uint64_t)(0u) << 32 | (((uint32_t)(t15) >> 1u) >> t17));
+    const uint32_t t16 = certmath_internal_clz((t13 | UINT32_C(1)));
+    const uint32_t t17 = (uint32_t)((certmath_internal_uint)(UINT32_C(31)) - t16);
+    const uint64_t t18 = (((uint64_t)(t13) << 32 | (uint32_t)(t15 >> 32)) << t16) | ((uint64_t)(UINT32_C(0)) << 32 | (((uint32_t)(t15) >> UINT32_C(1)) >> t17));
     const uint64_t t19 = certmath_internal_mulhi((t14 ? t18 : t15), 0xb17217f7d1cf79acull);
     const uint32_t t20 = certmath_internal_clz64(t19);
-    const uint32_t t21 = certmath_internal_round(((uint32_t)((t19 << t20) >> 32) >> 1u), true, (((t14 ? t17 : 0xffffffffu) - t20) + 119u));
-    return (!(x < 0x7f800001u) || (x < 0x3f800000u)) ? 0x7fc00000u : ((x == 0x7f800000u) ? 0x7f800000u : ((x == 0x3f800000u) ? 0u : t21));
+    const uint32_t t21 = certmath_internal_round(((uint32_t)((t19 << t20) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t14 ? t17 : UINT32_C(0xffffffff))) - t20))) + UINT32_C(119))));
+    return (!(x < UINT32_C(0x7f800001)) || (x < UINT32_C(0x3f800000))) ? UINT32_C(0x7fc00000) : ((x == UINT32_C(0x7f800000)) ? UINT32_C(0x7f800000) : ((x == UINT32_C(0x3f800000)) ? UINT32_C(0) : t21));
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_atanh_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_atanh_bits
+#ifndef CERTMATH_INCLUDED_certmath_atanh_bits
+#define CERTMATH_INCLUDED_certmath_atanh_bits
 // Inverse hyperbolic tangent.
 CERTMATH_INTERNAL_FN uint32_t certmath_atanh_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const bool t1 = t0 < 0x39800000u;
-    const bool t2 = t0 < 0x3c800000u;
-    const uint32_t t3 = t1 ? 0x39800000u : t0;
-    const uint32_t t4 = (t3 < 0x3c800000u) ? t3 : 0x3c800000u;
-    const uint64_t t5 = (uint64_t)(0u) << 32 | ((t4 & 0x7fffffu) | 0x800000u);
-    const uint32_t t6 = t4 >> 23u;
-    const uint64_t t7 = t5 << (t6 - 86u);
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const bool t1 = t0 < UINT32_C(0x39800000);
+    const bool t2 = t0 < UINT32_C(0x3c800000);
+    const uint32_t t3 = t1 ? UINT32_C(0x39800000) : t0;
+    const uint32_t t4 = (t3 < UINT32_C(0x3c800000)) ? t3 : UINT32_C(0x3c800000);
+    const uint64_t t5 = (uint64_t)(UINT32_C(0)) << 32 | ((t4 & UINT32_C(0x7fffff)) | UINT32_C(0x800000));
+    const uint32_t t6 = t4 >> UINT32_C(23);
+    const uint64_t t7 = t5 << ((uint32_t)((certmath_internal_uint)(t6) - UINT32_C(86)));
     const uint64_t t8 = certmath_internal_mulhi(t7, t7);
     const uint32_t t9 = (uint32_t)(t8 >> 32);
-    const uint64_t t10 = certmath_internal_mulhi32(t8, (0x92492492u + (uint32_t)(((uint64_t)(t9) * (0x71c71c72u + (uint32_t)(((uint64_t)(t9) * 0x5d1745d1u) >> 32))) >> 32)));
-    const uint64_t t11 = certmath_internal_mulhi((t5 << 40u), (0x8000000000000000ull + certmath_internal_mulhi(t8, (0x2aaaaaaaaaaaaaabull + certmath_internal_mulhi(t8, (0x199999999999999aull + (t10 >> 3u)))))));
-    const uint32_t t12 = t2 ? 0x3c800000u : t0;
-    const uint32_t t13 = (t12 < 0x3f7fffffu) ? t12 : 0x3f7fffffu;
-    const uint64_t t14 = ((uint64_t)(0u) << 32 | ((t13 & 0x7fffffu) | 0x800000u)) << ((t13 >> 23u) - 87u);
+    const uint64_t t10 = certmath_internal_mulhi32(t8, ((uint32_t)((certmath_internal_uint)(UINT32_C(0x92492492)) + (uint32_t)(((uint64_t)(t9) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x71c71c72)) + (uint32_t)(((uint64_t)(t9) * UINT32_C(0x5d1745d1)) >> 32)))) >> 32))));
+    const uint64_t t11 = certmath_internal_mulhi((t5 << UINT32_C(40)), (0x8000000000000000ull + certmath_internal_mulhi(t8, (0x2aaaaaaaaaaaaaabull + certmath_internal_mulhi(t8, (0x199999999999999aull + (t10 >> UINT32_C(3))))))));
+    const uint32_t t12 = t2 ? UINT32_C(0x3c800000) : t0;
+    const uint32_t t13 = (t12 < UINT32_C(0x3f7fffff)) ? t12 : UINT32_C(0x3f7fffff);
+    const uint64_t t14 = ((uint64_t)(UINT32_C(0)) << 32 | ((t13 & UINT32_C(0x7fffff)) | UINT32_C(0x800000))) << ((uint32_t)((certmath_internal_uint)((t13 >> UINT32_C(23))) - UINT32_C(87)));
     const uint64_t t15 = 0x8000000000000000ull - t14;
     const uint32_t t16 = certmath_internal_clz64(t15);
     const uint64_t t17 = 0x8000000000000000ull + t14;
     const uint32_t t18 = certmath_internal_clz64(t17);
-    const uint64_t t19 = certmath_internal_divide(((t17 << t18) >> 1u), (t15 << t16));
+    const uint64_t t19 = certmath_internal_divide(((t17 << t18) >> UINT32_C(1)), (t15 << t16));
     const uint32_t t20 = certmath_internal_clz64(t19);
-    const uint32_t t21 = (t16 - t18) - t20;
-    const bool t22 = !(t21 == 0u);
+    const uint32_t t21 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t16) - t18))) - t20);
+    const bool t22 = !(t21 == UINT32_C(0));
     const uint64_t t23 = certmath_internal_log2_fraction((t19 << t20));
-    const uint32_t t24 = certmath_internal_clz((t21 | 1u));
-    const uint32_t t25 = 31u - t24;
-    const uint64_t t26 = (((uint64_t)(t21) << 32 | (uint32_t)(t23 >> 32)) << t24) | ((uint64_t)(0u) << 32 | (((uint32_t)(t23) >> 1u) >> t25));
+    const uint32_t t24 = certmath_internal_clz((t21 | UINT32_C(1)));
+    const uint32_t t25 = (uint32_t)((certmath_internal_uint)(UINT32_C(31)) - t24);
+    const uint64_t t26 = (((uint64_t)(t21) << 32 | (uint32_t)(t23 >> 32)) << t24) | ((uint64_t)(UINT32_C(0)) << 32 | (((uint32_t)(t23) >> UINT32_C(1)) >> t25));
     const uint64_t t27 = t2 ? t11 : certmath_internal_mulhi((t22 ? t26 : t23), 0xb17217f7d1cf79acull);
     const uint32_t t28 = certmath_internal_clz64(t27);
-    const uint32_t t29 = certmath_internal_round(((uint32_t)((t27 << t28) >> 32) >> 1u), true, (((t2 ? (t6 - 126u) : ((t22 ? t25 : 0xffffffffu) - 1u)) - t28) + 119u));
-    const uint32_t t30 = (t0 == 0x3f800000u) ? (x ^ 0x40000000u) : ((0x3f800000u < t0) ? 0x7fc00000u : (t1 ? x : (t29 | (x & 0x80000000u))));
-    return (0x7f800000u < t0) ? 0x7fc00000u : t30;
+    const uint32_t t29 = certmath_internal_round(((uint32_t)((t27 << t28) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t2 ? ((uint32_t)((certmath_internal_uint)(t6) - UINT32_C(126))) : ((uint32_t)((certmath_internal_uint)((t22 ? t25 : UINT32_C(0xffffffff))) - UINT32_C(1))))) - t28))) + UINT32_C(119))));
+    const uint32_t t30 = (t0 == UINT32_C(0x3f800000)) ? (x ^ UINT32_C(0x40000000)) : ((UINT32_C(0x3f800000) < t0) ? UINT32_C(0x7fc00000) : (t1 ? x : (t29 | (x & UINT32_C(0x80000000)))));
+    return (UINT32_C(0x7f800000) < t0) ? UINT32_C(0x7fc00000) : t30;
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_sqrt_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_sqrt_bits
+#ifndef CERTMATH_INCLUDED_certmath_sqrt_bits
+#define CERTMATH_INCLUDED_certmath_sqrt_bits
 // Square root.
 CERTMATH_INTERNAL_FN uint32_t certmath_sqrt_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const bool t1 = t0 < 0x800000u;
-    const uint32_t t2 = certmath_internal_clz((t1 ? (t0 | 1u) : 0x800000u)) - 8u;
-    const uint32_t t3 = (((t0 >> 23u) + (t1 ? 1u : 0u)) - t2) + 151u;
-    const uint64_t t4 = ((uint64_t)(0u) << 32 | (((t0 << t2) & 0x7fffffu) | 0x800000u)) << ((t3 & 1u) + 39u);
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const bool t1 = t0 < UINT32_C(0x800000);
+    const uint32_t t2 = (uint32_t)((certmath_internal_uint)(certmath_internal_clz((t1 ? (t0 | UINT32_C(1)) : UINT32_C(0x800000)))) - UINT32_C(8));
+    const uint32_t t3 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t0 >> UINT32_C(23))) + (t1 ? UINT32_C(1) : UINT32_C(0))))) - t2))) + UINT32_C(151));
+    const uint64_t t4 = ((uint64_t)(UINT32_C(0)) << 32 | ((((uint32_t)((certmath_internal_uint)(t0) << t2)) & UINT32_C(0x7fffff)) | UINT32_C(0x800000))) << ((uint32_t)((certmath_internal_uint)((t3 & UINT32_C(1))) + UINT32_C(39)));
     const uint64_t t5 = certmath_internal_mulhi(t4, certmath_internal_inverse_root(t4));
     const uint32_t t6 = certmath_internal_clz64(t5);
-    const uint32_t t7 = certmath_internal_round(((uint32_t)((t5 << t6) >> 32) >> 1u), true, (((((t3 >> 1u) - 139u) + 1u) - t6) + 119u));
-    const uint32_t t8 = (t0 == 0u) ? x : (!(x < 0x80000000u) ? 0x7fc00000u : ((x == 0x7f800000u) ? 0x7f800000u : t7));
-    return (0x7f800000u < t0) ? 0x7fc00000u : t8;
+    const uint32_t t7 = certmath_internal_round(((uint32_t)((t5 << t6) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t3 >> UINT32_C(1))) - UINT32_C(139)))) + UINT32_C(1)))) - t6))) + UINT32_C(119))));
+    const uint32_t t8 = (t0 == UINT32_C(0)) ? x : (!(x < UINT32_C(0x80000000)) ? UINT32_C(0x7fc00000) : ((x == UINT32_C(0x7f800000)) ? UINT32_C(0x7f800000) : t7));
+    return (UINT32_C(0x7f800000) < t0) ? UINT32_C(0x7fc00000) : t8;
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_rsqrt_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_rsqrt_bits
+#ifndef CERTMATH_INCLUDED_certmath_rsqrt_bits
+#define CERTMATH_INCLUDED_certmath_rsqrt_bits
 // 1 / sqrt(x).
 CERTMATH_INTERNAL_FN uint32_t certmath_rsqrt_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const bool t1 = t0 < 0x800000u;
-    const uint32_t t2 = certmath_internal_clz((t1 ? (t0 | 1u) : 0x800000u)) - 8u;
-    const uint32_t t3 = (((t0 >> 23u) + (t1 ? 1u : 0u)) - t2) + 151u;
-    const uint64_t t4 = ((uint64_t)(0u) << 32 | (((t0 << t2) & 0x7fffffu) | 0x800000u)) << ((t3 & 1u) + 39u);
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const bool t1 = t0 < UINT32_C(0x800000);
+    const uint32_t t2 = (uint32_t)((certmath_internal_uint)(certmath_internal_clz((t1 ? (t0 | UINT32_C(1)) : UINT32_C(0x800000)))) - UINT32_C(8));
+    const uint32_t t3 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t0 >> UINT32_C(23))) + (t1 ? UINT32_C(1) : UINT32_C(0))))) - t2))) + UINT32_C(151));
+    const uint64_t t4 = ((uint64_t)(UINT32_C(0)) << 32 | ((((uint32_t)((certmath_internal_uint)(t0) << t2)) & UINT32_C(0x7fffff)) | UINT32_C(0x800000))) << ((uint32_t)((certmath_internal_uint)((t3 & UINT32_C(1))) + UINT32_C(39)));
     const uint64_t t5 = certmath_internal_inverse_root(t4);
     const uint32_t t6 = certmath_internal_clz64(t5);
-    const uint32_t t7 = certmath_internal_round(((uint32_t)((t5 << t6) >> 32) >> 1u), true, (((0xffffffffu - ((t3 >> 1u) - 139u)) - t6) + 119u));
-    const uint32_t t8 = (t0 == 0u) ? (x | 0x7f800000u) : (!(x < 0x80000000u) ? 0x7fc00000u : ((x == 0x7f800000u) ? 0u : t7));
-    return (0x7f800000u < t0) ? 0x7fc00000u : t8;
+    const uint32_t t7 = certmath_internal_round(((uint32_t)((t5 << t6) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0xffffffff)) - ((uint32_t)((certmath_internal_uint)((t3 >> UINT32_C(1))) - UINT32_C(139)))))) - t6))) + UINT32_C(119))));
+    const uint32_t t8 = (t0 == UINT32_C(0)) ? (x | UINT32_C(0x7f800000)) : (!(x < UINT32_C(0x80000000)) ? UINT32_C(0x7fc00000) : ((x == UINT32_C(0x7f800000)) ? UINT32_C(0) : t7));
+    return (UINT32_C(0x7f800000) < t0) ? UINT32_C(0x7fc00000) : t8;
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_cbrt_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_cbrt_bits
+#ifndef CERTMATH_INCLUDED_certmath_cbrt_bits
+#define CERTMATH_INCLUDED_certmath_cbrt_bits
 // Cube root.
 CERTMATH_INTERNAL_FN uint32_t certmath_cbrt_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const bool t1 = t0 < 0x800000u;
-    const uint32_t t2 = certmath_internal_clz((t1 ? (t0 | 1u) : 0x800000u)) - 8u;
-    const uint32_t t3 = (((((t0 >> 23u) + (t1 ? 1u : 0u)) - t2) - 127u) + 150u) * 1u;
-    const uint32_t t4 = (uint32_t)(((uint64_t)(t3) * 0x55555556u) >> 32);
-    const uint32_t t5 = t3 - (t4 * 3u);
-    const uint64_t t6 = certmath_internal_mulhi(certmath_internal_log2_fraction((((uint64_t)(0u) << 32 | (((t0 << t2) & 0x7fffffu) | 0x800000u)) << 40u)), 0x5555555555555555ull);
-    const uint64_t t7 = (((uint64_t)(0x55555555u) * t5) + ((uint64_t)((0x55555555u * t5)) << 32 | 0u)) + t6;
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const bool t1 = t0 < UINT32_C(0x800000);
+    const uint32_t t2 = (uint32_t)((certmath_internal_uint)(certmath_internal_clz((t1 ? (t0 | UINT32_C(1)) : UINT32_C(0x800000)))) - UINT32_C(8));
+    const uint32_t t3 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t0 >> UINT32_C(23))) + (t1 ? UINT32_C(1) : UINT32_C(0))))) - t2))) - UINT32_C(127)))) + UINT32_C(150)))) * UINT32_C(1));
+    const uint32_t t4 = (uint32_t)(((uint64_t)(t3) * UINT32_C(0x55555556)) >> 32);
+    const uint32_t t5 = (uint32_t)((certmath_internal_uint)(t3) - ((uint32_t)((certmath_internal_uint)(t4) * UINT32_C(3))));
+    const uint64_t t6 = certmath_internal_mulhi(certmath_internal_log2_fraction((((uint64_t)(UINT32_C(0)) << 32 | ((((uint32_t)((certmath_internal_uint)(t0) << t2)) & UINT32_C(0x7fffff)) | UINT32_C(0x800000))) << UINT32_C(40))), 0x5555555555555555ull);
+    const uint64_t t7 = (((uint64_t)(UINT32_C(0x55555555)) * t5) + ((uint64_t)(((uint32_t)((certmath_internal_uint)(UINT32_C(0x55555555)) * t5))) << 32 | UINT32_C(0))) + t6;
     const uint64_t t8 = certmath_internal_pow2(t7);
     const uint32_t t9 = certmath_internal_clz64(t8);
-    const uint32_t t10 = certmath_internal_round(((uint32_t)((t8 << t9) >> 32) >> 1u), true, ((((t4 + ((t7 < t6) ? 1u : 0u)) + 0xffffffceu) - t9) + 119u));
-    return (0x7f800000u < t0) ? 0x7fc00000u : (((t0 == 0u) || (t0 == 0x7f800000u)) ? x : (t10 | (x & 0x80000000u)));
+    const uint32_t t10 = certmath_internal_round(((uint32_t)((t8 << t9) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t4) + ((t7 < t6) ? UINT32_C(1) : UINT32_C(0))))) + UINT32_C(0xffffffce)))) - t9))) + UINT32_C(119))));
+    return (UINT32_C(0x7f800000) < t0) ? UINT32_C(0x7fc00000) : (((t0 == UINT32_C(0)) || (t0 == UINT32_C(0x7f800000))) ? x : (t10 | (x & UINT32_C(0x80000000))));
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_srgb_encode_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_srgb_encode_bits
+#ifndef CERTMATH_INCLUDED_certmath_srgb_encode_bits
+#define CERTMATH_INCLUDED_certmath_srgb_encode_bits
 // Linear light to sRGB: 12.92 x up to 0.0031308, then 1.055 x^(1/2.4) - 0.055. Odd, and unbounded.
 CERTMATH_INTERNAL_FN uint32_t certmath_srgb_encode_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const uint32_t t1 = x & 0x80000000u;
-    const bool t2 = t0 < 0x3b4d2e1cu;
-    const bool t3 = t0 < 0x800000u;
-    const uint32_t t4 = t2 ? t0 : 0x3b4d2e1bu;
-    const uint32_t t5 = t3 ? t0 : ((t4 & 0x7fffffu) | 0x800000u);
-    const uint32_t t6 = (uint32_t)(((uint64_t)(t5) * 0xa3d70a4u) >> 32);
-    const uint32_t t7 = (t5 - (t6 * 25u)) * 0x1430u;
-    const uint32_t t8 = (uint32_t)(((uint64_t)(t7) * 0xa3d70a4u) >> 32);
-    const uint32_t t9 = certmath_internal_round(((t6 * 0x1430u) + t8), !((t8 * 25u) == t7), (((t3 ? 1u : (t4 >> 23u)) - 1u) - 4u));
-    const uint32_t t10 = t2 ? 0x3b4d2e1cu : t0;
-    const uint32_t t11 = (t10 < 0x7f7fffffu) ? t10 : 0x7f7fffffu;
-    const uint32_t t12 = (((t11 >> 23u) - 127u) + 12u) * 5u;
-    const uint32_t t13 = (uint32_t)(((uint64_t)(t12) * 0x15555556u) >> 32);
-    const uint32_t t14 = t12 - (t13 * 12u);
-    const uint64_t t15 = certmath_internal_mulhi(certmath_internal_log2_fraction((((uint64_t)(0u) << 32 | ((t11 & 0x7fffffu) | 0x800000u)) << 40u)), 0x6aaaaaaaaaaaaaabull);
-    const uint64_t t16 = (((uint64_t)(0x55555555u) * t14) + ((uint64_t)((0x15555555u * t14)) << 32 | 0u)) + t15;
-    const uint32_t t17 = (t13 + ((t16 < t15) ? 1u : 0u)) + 0xfffffffbu;
-    const uint64_t t18 = certmath_internal_mulhi(certmath_internal_pow2(t16), 0x870a3d70a3d70a3dull) - (0x3851eb851eb851ecull >> (t17 + 4u));
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const uint32_t t1 = x & UINT32_C(0x80000000);
+    const bool t2 = t0 < UINT32_C(0x3b4d2e1c);
+    const bool t3 = t0 < UINT32_C(0x800000);
+    const uint32_t t4 = t2 ? t0 : UINT32_C(0x3b4d2e1b);
+    const uint32_t t5 = t3 ? t0 : ((t4 & UINT32_C(0x7fffff)) | UINT32_C(0x800000));
+    const uint32_t t6 = (uint32_t)(((uint64_t)(t5) * UINT32_C(0xa3d70a4)) >> 32);
+    const uint32_t t7 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t5) - ((uint32_t)((certmath_internal_uint)(t6) * UINT32_C(25)))))) * UINT32_C(0x1430));
+    const uint32_t t8 = (uint32_t)(((uint64_t)(t7) * UINT32_C(0xa3d70a4)) >> 32);
+    const uint32_t t9 = certmath_internal_round(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t6) * UINT32_C(0x1430)))) + t8)), !(((uint32_t)((certmath_internal_uint)(t8) * UINT32_C(25))) == t7), ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t3 ? UINT32_C(1) : (t4 >> UINT32_C(23)))) - UINT32_C(1)))) - UINT32_C(4))));
+    const uint32_t t10 = t2 ? UINT32_C(0x3b4d2e1c) : t0;
+    const uint32_t t11 = (t10 < UINT32_C(0x7f7fffff)) ? t10 : UINT32_C(0x7f7fffff);
+    const uint32_t t12 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t11 >> UINT32_C(23))) - UINT32_C(127)))) + UINT32_C(12)))) * UINT32_C(5));
+    const uint32_t t13 = (uint32_t)(((uint64_t)(t12) * UINT32_C(0x15555556)) >> 32);
+    const uint32_t t14 = (uint32_t)((certmath_internal_uint)(t12) - ((uint32_t)((certmath_internal_uint)(t13) * UINT32_C(12))));
+    const uint64_t t15 = certmath_internal_mulhi(certmath_internal_log2_fraction((((uint64_t)(UINT32_C(0)) << 32 | ((t11 & UINT32_C(0x7fffff)) | UINT32_C(0x800000))) << UINT32_C(40))), 0x6aaaaaaaaaaaaaabull);
+    const uint64_t t16 = (((uint64_t)(UINT32_C(0x55555555)) * t14) + ((uint64_t)(((uint32_t)((certmath_internal_uint)(UINT32_C(0x15555555)) * t14))) << 32 | UINT32_C(0))) + t15;
+    const uint32_t t17 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t13) + ((t16 < t15) ? UINT32_C(1) : UINT32_C(0))))) + UINT32_C(0xfffffffb));
+    const uint64_t t18 = certmath_internal_mulhi(certmath_internal_pow2(t16), 0x870a3d70a3d70a3dull) - (0x3851eb851eb851ecull >> ((uint32_t)((certmath_internal_uint)(t17) + UINT32_C(4))));
     const uint32_t t19 = certmath_internal_clz64(t18);
-    const uint32_t t20 = certmath_internal_round(((uint32_t)((t18 << t19) >> 32) >> 1u), true, (((t17 + 1u) - t19) + 119u));
-    return (0x7f800000u < t0) ? 0x7fc00000u : (!(t0 < 0x7f800000u) ? (t1 | 0x7f800000u) : ((t2 ? t9 : t20) | t1));
+    const uint32_t t20 = certmath_internal_round(((uint32_t)((t18 << t19) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t17) + UINT32_C(1)))) - t19))) + UINT32_C(119))));
+    return (UINT32_C(0x7f800000) < t0) ? UINT32_C(0x7fc00000) : (!(t0 < UINT32_C(0x7f800000)) ? (t1 | UINT32_C(0x7f800000)) : ((t2 ? t9 : t20) | t1));
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_srgb_decode_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_srgb_decode_bits
+#ifndef CERTMATH_INCLUDED_certmath_srgb_decode_bits
+#define CERTMATH_INCLUDED_certmath_srgb_decode_bits
 // sRGB to linear light: x / 12.92 up to 0.04045, then ((x + 0.055) / 1.055)^2.4. Odd, and unbounded.
 CERTMATH_INTERNAL_FN uint32_t certmath_srgb_decode_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const uint32_t t1 = x & 0x80000000u;
-    const bool t2 = t0 < 0x3d25aee7u;
-    const bool t3 = t0 < 0x800000u;
-    const uint32_t t4 = t2 ? t0 : 0x3d25aee6u;
-    const uint32_t t5 = (t3 ? t0 : ((t4 & 0x7fffffu) | 0x800000u)) * 25u;
-    const uint32_t t6 = (uint32_t)(((uint64_t)(t5) * 0x6572ec3u) >> 32) >> 3u;
-    const uint32_t t7 = (t5 - (t6 * 323u)) << 11u;
-    const uint32_t t8 = (uint32_t)(((uint64_t)(t7) * 0x6572ec3u) >> 32) >> 3u;
-    const uint32_t t9 = certmath_internal_round(((t6 << 11u) + t8), !((t8 * 323u) == t7), (((t3 ? 1u : (t4 >> 23u)) - 1u) - 11u));
-    const uint32_t t10 = t2 ? 0x3d25aee7u : t0;
-    const uint32_t t11 = (t10 < 0x5a2a23c5u) ? t10 : 0x5a2a23c5u;
-    const uint32_t t12 = t11 >> 23u;
-    const uint64_t t13 = (((uint64_t)(0u) << 32 | ((t11 & 0x7fffffu) | 0x800000u)) << 39u) + (0x70a3d70a3d70a3d7ull >> (t12 - 122u));
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const uint32_t t1 = x & UINT32_C(0x80000000);
+    const bool t2 = t0 < UINT32_C(0x3d25aee7);
+    const bool t3 = t0 < UINT32_C(0x800000);
+    const uint32_t t4 = t2 ? t0 : UINT32_C(0x3d25aee6);
+    const uint32_t t5 = (uint32_t)((certmath_internal_uint)((t3 ? t0 : ((t4 & UINT32_C(0x7fffff)) | UINT32_C(0x800000)))) * UINT32_C(25));
+    const uint32_t t6 = (uint32_t)(((uint64_t)(t5) * UINT32_C(0x6572ec3)) >> 32) >> UINT32_C(3);
+    const uint32_t t7 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t5) - ((uint32_t)((certmath_internal_uint)(t6) * UINT32_C(323)))))) << UINT32_C(11));
+    const uint32_t t8 = (uint32_t)(((uint64_t)(t7) * UINT32_C(0x6572ec3)) >> 32) >> UINT32_C(3);
+    const uint32_t t9 = certmath_internal_round(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t6) << UINT32_C(11)))) + t8)), !(((uint32_t)((certmath_internal_uint)(t8) * UINT32_C(323))) == t7), ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t3 ? UINT32_C(1) : (t4 >> UINT32_C(23)))) - UINT32_C(1)))) - UINT32_C(11))));
+    const uint32_t t10 = t2 ? UINT32_C(0x3d25aee7) : t0;
+    const uint32_t t11 = (t10 < UINT32_C(0x5a2a23c5)) ? t10 : UINT32_C(0x5a2a23c5);
+    const uint32_t t12 = t11 >> UINT32_C(23);
+    const uint64_t t13 = (((uint64_t)(UINT32_C(0)) << 32 | ((t11 & UINT32_C(0x7fffff)) | UINT32_C(0x800000))) << UINT32_C(39)) + (0x70a3d70a3d70a3d7ull >> ((uint32_t)((certmath_internal_uint)(t12) - UINT32_C(122))));
     const uint32_t t14 = certmath_internal_clz64(t13);
-    const uint32_t t15 = (((t12 - 126u) - t14) + 5u) * 12u;
-    const uint32_t t16 = (uint32_t)(((uint64_t)(t15) * 0x33333334u) >> 32);
-    const uint32_t t17 = t15 - (t16 * 5u);
+    const uint32_t t15 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t12) - UINT32_C(126)))) - t14))) + UINT32_C(5)))) * UINT32_C(12));
+    const uint32_t t16 = (uint32_t)(((uint64_t)(t15) * UINT32_C(0x33333334)) >> 32);
+    const uint32_t t17 = (uint32_t)((certmath_internal_uint)(t15) - ((uint32_t)((certmath_internal_uint)(t16) * UINT32_C(5))));
     const uint64_t t18 = certmath_internal_mulhi(certmath_internal_log2_fraction((t13 << t14)), 0x999999999999999aull);
-    const uint64_t t19 = t18 << 2u;
-    const uint64_t t20 = (((uint64_t)(0x33333333u) * t17) + ((uint64_t)((0x33333333u * t17)) << 32 | 0u)) + t19;
+    const uint64_t t19 = t18 << UINT32_C(2);
+    const uint64_t t20 = (((uint64_t)(UINT32_C(0x33333333)) * t17) + ((uint64_t)(((uint32_t)((certmath_internal_uint)(UINT32_C(0x33333333)) * t17))) << 32 | UINT32_C(0))) + t19;
     const uint64_t t21 = t20 + 0xd08aba0dc6babb7dull;
     const uint64_t t22 = certmath_internal_pow2(t21);
     const uint32_t t23 = certmath_internal_clz64(t22);
-    const uint32_t t24 = ((t16 + ((uint32_t)(t18 >> 32) >> 30u)) + ((t20 < t19) ? 1u : 0u)) + 0xfffffff3u;
-    const uint32_t t25 = certmath_internal_round(((uint32_t)((t22 << t23) >> 32) >> 1u), true, (((t24 + ((t21 < 0xd08aba0dc6babb7dull) ? 1u : 0u)) - t23) + 119u));
-    return (0x7f800000u < t0) ? 0x7fc00000u : (!(t0 < 0x5a2a23c6u) ? (t1 | 0x7f800000u) : ((t2 ? t9 : t25) | t1));
+    const uint32_t t24 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t16) + ((uint32_t)(t18 >> 32) >> UINT32_C(30))))) + ((t20 < t19) ? UINT32_C(1) : UINT32_C(0))))) + UINT32_C(0xfffffff3));
+    const uint32_t t25 = certmath_internal_round(((uint32_t)((t22 << t23) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t24) + ((t21 < 0xd08aba0dc6babb7dull) ? UINT32_C(1) : UINT32_C(0))))) - t23))) + UINT32_C(119))));
+    return (UINT32_C(0x7f800000) < t0) ? UINT32_C(0x7fc00000) : (!(t0 < UINT32_C(0x5a2a23c6)) ? (t1 | UINT32_C(0x7f800000)) : ((t2 ? t9 : t25) | t1));
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_internal_scaled_erfc
-#define CERTMATH_INTERNAL_HAVE_certmath_internal_scaled_erfc
+#ifndef CERTMATH_INCLUDED_certmath_internal_scaled_erfc
+#define CERTMATH_INCLUDED_certmath_internal_scaled_erfc
 // Internal helper (requires caller preconditions): e^(x^2) erfc(x) in Q1.63, for x = 5.125 a/k from 0 to 10.25 and k from 2^60 up to below 2^61.
 CERTMATH_INTERNAL_FN uint64_t certmath_internal_scaled_erfc(uint64_t a, uint64_t k) {
-    const uint64_t t0 = (a << 1u) - k;
-    const bool t1 = !((uint32_t)(t0 >> 32) < 0x80000000u);
+    const uint64_t t0 = (a << UINT32_C(1)) - k;
+    const bool t1 = !((uint32_t)(t0 >> 32) < UINT32_C(0x80000000));
     const uint64_t t2 = a + k;
     const uint32_t t3 = certmath_internal_clz64(t2);
     const uint64_t t4 = certmath_internal_divide(((t1 ? (0ull - t0) : t0) << t3), (t2 << t3));
     const uint64_t t5 = certmath_internal_mulhi(t4, t4);
     const uint32_t t6 = (uint32_t)(t5 >> 32);
-    const uint64_t t7 = (uint64_t)(t6) * (0xd649b304u - (uint32_t)(((uint64_t)(t6) * (0xa1e8f0fu - (uint32_t)(((uint64_t)(t6) * 0x5338e8u) >> 32))) >> 32));
-    const uint64_t t8 = certmath_internal_mulhi(t5, (0x4653ab2d6d58ull - certmath_internal_mulhi(t5, (0x1c52d8a5b23ull + certmath_internal_mulhi(t5, (0x6decd3c3dull - (t7 >> 32u)))))));
+    const uint64_t t7 = (uint64_t)(t6) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0xd649b304)) - (uint32_t)(((uint64_t)(t6) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0xa1e8f0f)) - (uint32_t)(((uint64_t)(t6) * UINT32_C(0x5338e8)) >> 32)))) >> 32)));
+    const uint64_t t8 = certmath_internal_mulhi(t5, (0x4653ab2d6d58ull - certmath_internal_mulhi(t5, (0x1c52d8a5b23ull + certmath_internal_mulhi(t5, (0x6decd3c3dull - (t7 >> UINT32_C(32))))))));
     const uint64_t t9 = 0xaf867c2200c756dull + certmath_internal_mulhi(t5, (0x2c9398b2295e8eeull + certmath_internal_mulhi(t5, (0x6d8896acd2b86dull + certmath_internal_mulhi(t5, (0x9231e73b2195eull + t8))))));
     const uint64_t t10 = 0x1a66919f10d59286ull + certmath_internal_mulhi(t5, (0x1ae2740c731a7cb1ull + certmath_internal_mulhi(t5, t9)));
-    const uint64_t t11 = (uint64_t)(t6) * (0x21c1145u + (uint32_t)(((uint64_t)(t6) * (0x2bbefdu - (uint32_t)(((uint64_t)(t6) * 0x2f012u) >> 32))) >> 32));
-    const uint64_t t12 = 0x2a43febe2f9ull - certmath_internal_mulhi(t5, (0x7a39e211feull - (((uint64_t)(t6) * (0xe43dedbbu - (uint32_t)(t11 >> 32))) >> 30u)));
+    const uint64_t t11 = (uint64_t)(t6) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x21c1145)) + (uint32_t)(((uint64_t)(t6) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x2bbefd)) - (uint32_t)(((uint64_t)(t6) * UINT32_C(0x2f012)) >> 32)))) >> 32)));
+    const uint64_t t12 = 0x2a43febe2f9ull - certmath_internal_mulhi(t5, (0x7a39e211feull - (((uint64_t)(t6) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0xe43dedbb)) - (uint32_t)(t11 >> 32)))) >> UINT32_C(30))));
     const uint64_t t13 = certmath_internal_mulhi(t5, (0x12ad9e5afdad37full + certmath_internal_mulhi(t5, (0x22919d766bcac9ull + certmath_internal_mulhi(t5, (0x1e9f255aa3ac7ull + certmath_internal_mulhi(t5, t12)))))));
     const uint64_t t14 = certmath_internal_mulhi(t4, (0x23171643878c2476ull + certmath_internal_mulhi(t5, (0x1239638e5840c89cull + certmath_internal_mulhi(t5, (0x5de9754c3e8c08aull + t13))))));
     return t1 ? (t10 + t14) : (t10 - t14);
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_erf_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_erf_bits
+#ifndef CERTMATH_INCLUDED_certmath_erf_bits
+#define CERTMATH_INCLUDED_certmath_erf_bits
 // The error function.
 CERTMATH_INTERNAL_FN uint32_t certmath_erf_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const bool t1 = t0 < 0x3c800000u;
-    const uint32_t t2 = t1 ? t0 : 0x3c800000u;
-    const bool t3 = t2 < 0x800000u;
-    const uint32_t t4 = certmath_internal_clz((t3 ? (t2 | 1u) : 0x800000u)) - 8u;
-    const uint64_t t5 = (uint64_t)(0u) << 32 | (((t2 << t4) & 0x7fffffu) | 0x800000u);
-    const uint32_t t6 = ((t2 >> 23u) + (t3 ? 1u : 0u)) - t4;
-    const uint64_t t7 = t5 << (((t6 ^ 0x80000000u) < 0x80000056u) ? 0u : (t6 - 86u));
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const bool t1 = t0 < UINT32_C(0x3c800000);
+    const uint32_t t2 = t1 ? t0 : UINT32_C(0x3c800000);
+    const bool t3 = t2 < UINT32_C(0x800000);
+    const uint32_t t4 = (uint32_t)((certmath_internal_uint)(certmath_internal_clz((t3 ? (t2 | UINT32_C(1)) : UINT32_C(0x800000)))) - UINT32_C(8));
+    const uint64_t t5 = (uint64_t)(UINT32_C(0)) << 32 | ((((uint32_t)((certmath_internal_uint)(t2) << t4)) & UINT32_C(0x7fffff)) | UINT32_C(0x800000));
+    const uint32_t t6 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t2 >> UINT32_C(23))) + (t3 ? UINT32_C(1) : UINT32_C(0))))) - t4);
+    const uint64_t t7 = t5 << (((t6 ^ UINT32_C(0x80000000)) < UINT32_C(0x80000056)) ? UINT32_C(0) : ((uint32_t)((certmath_internal_uint)(t6) - UINT32_C(86))));
     const uint64_t t8 = certmath_internal_mulhi(t7, t7);
     const uint32_t t9 = (uint32_t)(t8 >> 32);
-    const uint64_t t10 = certmath_internal_mulhi(t8, (0xe71790d0215f0dbull - (((uint64_t)(t9) * (0xdc167189u - (uint32_t)(((uint64_t)(t9) * 0x2acb79a2u) >> 32))) >> 6u)));
-    const uint32_t t11 = t1 ? 0x3c800000u : t0;
-    const uint32_t t12 = (t11 < 0x40800000u) ? t11 : 0x40800000u;
-    const uint32_t t13 = (t12 & 0x7fffffu) | 0x800000u;
+    const uint64_t t10 = certmath_internal_mulhi(t8, (0xe71790d0215f0dbull - (((uint64_t)(t9) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0xdc167189)) - (uint32_t)(((uint64_t)(t9) * UINT32_C(0x2acb79a2)) >> 32)))) >> UINT32_C(6))));
+    const uint32_t t11 = t1 ? UINT32_C(0x3c800000) : t0;
+    const uint32_t t12 = (t11 < UINT32_C(0x40800000)) ? t11 : UINT32_C(0x40800000);
+    const uint32_t t13 = (t12 & UINT32_C(0x7fffff)) | UINT32_C(0x800000);
     const uint64_t t14 = (uint64_t)(t13) * t13;
-    const uint32_t t15 = (uint32_t)((t14 >> 24u));
-    const uint64_t t16 = ((uint64_t)(t15) * 0x5c17f0bbu) + ((uint64_t)(0u) << 32 | (uint32_t)(((uint64_t)(t15) * 0xbe87fed0u) >> 32));
-    const uint64_t t17 = ((uint64_t)(t15) * 0xb8aa3b29u) + ((uint64_t)(0u) << 32 | (uint32_t)(t16 >> 32));
-    const uint32_t t18 = t12 >> 23u;
-    const uint32_t t19 = t18 << 1u;
-    const uint32_t t20 = 149u - (t19 - 126u);
-    const uint64_t t21 = (uint64_t)(0u) << 32 | (uint32_t)(t17 >> 32);
-    const uint64_t t22 = (((uint64_t)((uint32_t)(t17)) << 32 | (uint32_t)(t16)) >> t20) | (t21 << (64u - t20));
-    const uint32_t t23 = (uint32_t)(t14) & 0xffffffu;
-    const uint64_t t24 = ((uint64_t)(t23) * 0x5c17f0bbu) + ((uint64_t)(0u) << 32 | (uint32_t)(((uint64_t)(t23) * 0xbe87fed0u) >> 32));
-    const uint64_t t25 = ((uint64_t)(t23) * 0xb8aa3b29u) + ((uint64_t)(0u) << 32 | (uint32_t)(t24 >> 32));
-    const uint32_t t26 = 149u - (t19 - 150u);
-    const uint64_t t27 = (uint64_t)(0u) << 32 | (uint32_t)(t25 >> 32);
-    const uint64_t t28 = (((uint64_t)((uint32_t)(t25)) << 32 | (uint32_t)(t24)) >> t26) | (t27 << (64u - t26));
+    const uint32_t t15 = (uint32_t)((t14 >> UINT32_C(24)));
+    const uint64_t t16 = ((uint64_t)(t15) * UINT32_C(0x5c17f0bb)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(((uint64_t)(t15) * UINT32_C(0xbe87fed0)) >> 32));
+    const uint64_t t17 = ((uint64_t)(t15) * UINT32_C(0xb8aa3b29)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t16 >> 32));
+    const uint32_t t18 = t12 >> UINT32_C(23);
+    const uint32_t t19 = (uint32_t)((certmath_internal_uint)(t18) << UINT32_C(1));
+    const uint32_t t20 = (uint32_t)((certmath_internal_uint)(UINT32_C(149)) - ((uint32_t)((certmath_internal_uint)(t19) - UINT32_C(126))));
+    const uint64_t t21 = (uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t17 >> 32);
+    const uint64_t t22 = (((uint64_t)((uint32_t)(t17)) << 32 | (uint32_t)(t16)) >> t20) | (t21 << ((uint32_t)((certmath_internal_uint)(UINT32_C(64)) - t20)));
+    const uint32_t t23 = (uint32_t)(t14) & UINT32_C(0xffffff);
+    const uint64_t t24 = ((uint64_t)(t23) * UINT32_C(0x5c17f0bb)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(((uint64_t)(t23) * UINT32_C(0xbe87fed0)) >> 32));
+    const uint64_t t25 = ((uint64_t)(t23) * UINT32_C(0xb8aa3b29)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t24 >> 32));
+    const uint32_t t26 = (uint32_t)((certmath_internal_uint)(UINT32_C(149)) - ((uint32_t)((certmath_internal_uint)(t19) - UINT32_C(150))));
+    const uint64_t t27 = (uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t25 >> 32);
+    const uint64_t t28 = (((uint64_t)((uint32_t)(t25)) << 32 | (uint32_t)(t24)) >> t26) | (t27 << ((uint32_t)((certmath_internal_uint)(UINT32_C(64)) - t26)));
     const uint64_t t29 = t22 + t28;
-    const uint64_t t30 = certmath_internal_mulhi(certmath_internal_pow2((0ull - t29)), certmath_internal_scaled_erfc((((uint64_t)(0u) << 32 | t13) << (t18 - 92u)), 0x1480000000000000ull));
-    const uint32_t t31 = ((uint32_t)((t21 >> t20)) + (uint32_t)((t27 >> t26))) + ((t29 < t22) ? 1u : 0u);
-    const uint32_t t32 = 0u - ((0u - t31) - (!(t29 == 0ull) ? 1u : 0u));
-    const uint64_t t33 = t1 ? certmath_internal_mulhi((t5 << 40u), (0x906eba8214db688dull - certmath_internal_mulhi(t8, (0x3024e8d606f3cd84ull - t10)))) : (0x4000000000000000ull - (t30 >> ((t32 < 63u) ? t32 : 63u)));
+    const uint64_t t30 = certmath_internal_mulhi(certmath_internal_pow2((0ull - t29)), certmath_internal_scaled_erfc((((uint64_t)(UINT32_C(0)) << 32 | t13) << ((uint32_t)((certmath_internal_uint)(t18) - UINT32_C(92)))), 0x1480000000000000ull));
+    const uint32_t t31 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((uint32_t)((t21 >> t20))) + (uint32_t)((t27 >> t26))))) + ((t29 < t22) ? UINT32_C(1) : UINT32_C(0)));
+    const uint32_t t32 = (uint32_t)((certmath_internal_uint)(UINT32_C(0)) - ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t31))) - (!(t29 == 0ull) ? UINT32_C(1) : UINT32_C(0)))));
+    const uint64_t t33 = t1 ? certmath_internal_mulhi((t5 << UINT32_C(40)), (0x906eba8214db688dull - certmath_internal_mulhi(t8, (0x3024e8d606f3cd84ull - t10)))) : (0x4000000000000000ull - (t30 >> ((t32 < UINT32_C(63)) ? t32 : UINT32_C(63))));
     const uint32_t t34 = certmath_internal_clz64(t33);
-    const uint32_t t35 = certmath_internal_round(((uint32_t)((t33 << t34) >> 32) >> 1u), true, (((t1 ? (t6 - 126u) : 1u) - t34) + 119u));
-    return (0x7f800000u < t0) ? 0x7fc00000u : ((t0 == 0u) ? x : (t35 | (x & 0x80000000u)));
+    const uint32_t t35 = certmath_internal_round(((uint32_t)((t33 << t34) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t1 ? ((uint32_t)((certmath_internal_uint)(t6) - UINT32_C(126))) : UINT32_C(1))) - t34))) + UINT32_C(119))));
+    return (UINT32_C(0x7f800000) < t0) ? UINT32_C(0x7fc00000) : ((t0 == UINT32_C(0)) ? x : (t35 | (x & UINT32_C(0x80000000))));
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_erfc_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_erfc_bits
+#ifndef CERTMATH_INCLUDED_certmath_erfc_bits
+#define CERTMATH_INCLUDED_certmath_erfc_bits
 // 1 - erf(x), accurate however small it gets.
 CERTMATH_INTERNAL_FN uint32_t certmath_erfc_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const bool t1 = x < 0x80000000u;
-    const bool t2 = t0 < 0x3c800000u;
-    const uint32_t t3 = t2 ? t0 : 0x3c800000u;
-    const bool t4 = t3 < 0x800000u;
-    const uint32_t t5 = certmath_internal_clz((t4 ? (t3 | 1u) : 0x800000u)) - 8u;
-    const uint64_t t6 = (uint64_t)(0u) << 32 | (((t3 << t5) & 0x7fffffu) | 0x800000u);
-    const uint32_t t7 = ((t3 >> 23u) + (t4 ? 1u : 0u)) - t5;
-    const uint64_t t8 = t6 << (((t7 ^ 0x80000000u) < 0x80000056u) ? 0u : (t7 - 86u));
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const bool t1 = x < UINT32_C(0x80000000);
+    const bool t2 = t0 < UINT32_C(0x3c800000);
+    const uint32_t t3 = t2 ? t0 : UINT32_C(0x3c800000);
+    const bool t4 = t3 < UINT32_C(0x800000);
+    const uint32_t t5 = (uint32_t)((certmath_internal_uint)(certmath_internal_clz((t4 ? (t3 | UINT32_C(1)) : UINT32_C(0x800000)))) - UINT32_C(8));
+    const uint64_t t6 = (uint64_t)(UINT32_C(0)) << 32 | ((((uint32_t)((certmath_internal_uint)(t3) << t5)) & UINT32_C(0x7fffff)) | UINT32_C(0x800000));
+    const uint32_t t7 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t3 >> UINT32_C(23))) + (t4 ? UINT32_C(1) : UINT32_C(0))))) - t5);
+    const uint64_t t8 = t6 << (((t7 ^ UINT32_C(0x80000000)) < UINT32_C(0x80000056)) ? UINT32_C(0) : ((uint32_t)((certmath_internal_uint)(t7) - UINT32_C(86))));
     const uint64_t t9 = certmath_internal_mulhi(t8, t8);
     const uint32_t t10 = (uint32_t)(t9 >> 32);
-    const uint64_t t11 = certmath_internal_mulhi(t9, (0xe71790d0215f0dbull - (((uint64_t)(t10) * (0xdc167189u - (uint32_t)(((uint64_t)(t10) * 0x2acb79a2u) >> 32))) >> 6u)));
-    const uint32_t t12 = 1u - (t7 - 126u);
-    const uint64_t t13 = certmath_internal_mulhi((t6 << 40u), (0x906eba8214db688dull - certmath_internal_mulhi(t9, (0x3024e8d606f3cd84ull - t11)))) >> ((t12 < 63u) ? t12 : 63u);
-    const uint32_t t14 = t2 ? 0x3c800000u : t0;
-    const uint32_t t15 = (t14 < 0x4120ddfbu) ? t14 : 0x4120ddfbu;
-    const uint32_t t16 = (t15 & 0x7fffffu) | 0x800000u;
+    const uint64_t t11 = certmath_internal_mulhi(t9, (0xe71790d0215f0dbull - (((uint64_t)(t10) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0xdc167189)) - (uint32_t)(((uint64_t)(t10) * UINT32_C(0x2acb79a2)) >> 32)))) >> UINT32_C(6))));
+    const uint32_t t12 = (uint32_t)((certmath_internal_uint)(UINT32_C(1)) - ((uint32_t)((certmath_internal_uint)(t7) - UINT32_C(126))));
+    const uint64_t t13 = certmath_internal_mulhi((t6 << UINT32_C(40)), (0x906eba8214db688dull - certmath_internal_mulhi(t9, (0x3024e8d606f3cd84ull - t11)))) >> ((t12 < UINT32_C(63)) ? t12 : UINT32_C(63));
+    const uint32_t t14 = t2 ? UINT32_C(0x3c800000) : t0;
+    const uint32_t t15 = (t14 < UINT32_C(0x4120ddfb)) ? t14 : UINT32_C(0x4120ddfb);
+    const uint32_t t16 = (t15 & UINT32_C(0x7fffff)) | UINT32_C(0x800000);
     const uint64_t t17 = (uint64_t)(t16) * t16;
-    const uint32_t t18 = (uint32_t)((t17 >> 24u));
-    const uint64_t t19 = ((uint64_t)(t18) * 0x5c17f0bbu) + ((uint64_t)(0u) << 32 | (uint32_t)(((uint64_t)(t18) * 0xbe87fed0u) >> 32));
-    const uint64_t t20 = ((uint64_t)(t18) * 0xb8aa3b29u) + ((uint64_t)(0u) << 32 | (uint32_t)(t19 >> 32));
-    const uint32_t t21 = t15 >> 23u;
-    const uint32_t t22 = t21 << 1u;
-    const uint32_t t23 = 149u - (t22 - 126u);
-    const uint64_t t24 = (uint64_t)(0u) << 32 | (uint32_t)(t20 >> 32);
-    const uint64_t t25 = (((uint64_t)((uint32_t)(t20)) << 32 | (uint32_t)(t19)) >> t23) | (t24 << (64u - t23));
-    const uint32_t t26 = (uint32_t)(t17) & 0xffffffu;
-    const uint64_t t27 = ((uint64_t)(t26) * 0x5c17f0bbu) + ((uint64_t)(0u) << 32 | (uint32_t)(((uint64_t)(t26) * 0xbe87fed0u) >> 32));
-    const uint64_t t28 = ((uint64_t)(t26) * 0xb8aa3b29u) + ((uint64_t)(0u) << 32 | (uint32_t)(t27 >> 32));
-    const uint32_t t29 = 149u - (t22 - 150u);
-    const uint64_t t30 = (uint64_t)(0u) << 32 | (uint32_t)(t28 >> 32);
-    const uint64_t t31 = (((uint64_t)((uint32_t)(t28)) << 32 | (uint32_t)(t27)) >> t29) | (t30 << (64u - t29));
+    const uint32_t t18 = (uint32_t)((t17 >> UINT32_C(24)));
+    const uint64_t t19 = ((uint64_t)(t18) * UINT32_C(0x5c17f0bb)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(((uint64_t)(t18) * UINT32_C(0xbe87fed0)) >> 32));
+    const uint64_t t20 = ((uint64_t)(t18) * UINT32_C(0xb8aa3b29)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t19 >> 32));
+    const uint32_t t21 = t15 >> UINT32_C(23);
+    const uint32_t t22 = (uint32_t)((certmath_internal_uint)(t21) << UINT32_C(1));
+    const uint32_t t23 = (uint32_t)((certmath_internal_uint)(UINT32_C(149)) - ((uint32_t)((certmath_internal_uint)(t22) - UINT32_C(126))));
+    const uint64_t t24 = (uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t20 >> 32);
+    const uint64_t t25 = (((uint64_t)((uint32_t)(t20)) << 32 | (uint32_t)(t19)) >> t23) | (t24 << ((uint32_t)((certmath_internal_uint)(UINT32_C(64)) - t23)));
+    const uint32_t t26 = (uint32_t)(t17) & UINT32_C(0xffffff);
+    const uint64_t t27 = ((uint64_t)(t26) * UINT32_C(0x5c17f0bb)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(((uint64_t)(t26) * UINT32_C(0xbe87fed0)) >> 32));
+    const uint64_t t28 = ((uint64_t)(t26) * UINT32_C(0xb8aa3b29)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t27 >> 32));
+    const uint32_t t29 = (uint32_t)((certmath_internal_uint)(UINT32_C(149)) - ((uint32_t)((certmath_internal_uint)(t22) - UINT32_C(150))));
+    const uint64_t t30 = (uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t28 >> 32);
+    const uint64_t t31 = (((uint64_t)((uint32_t)(t28)) << 32 | (uint32_t)(t27)) >> t29) | (t30 << ((uint32_t)((certmath_internal_uint)(UINT32_C(64)) - t29)));
     const uint64_t t32 = t25 + t31;
-    const uint64_t t33 = certmath_internal_mulhi(certmath_internal_pow2((0ull - t32)), certmath_internal_scaled_erfc((((uint64_t)(0u) << 32 | t16) << (t21 - 92u)), 0x1480000000000000ull));
-    const uint32_t t34 = ((uint32_t)((t24 >> t23)) + (uint32_t)((t30 >> t29))) + ((t32 < t25) ? 1u : 0u);
-    const uint32_t t35 = (0u - t34) - (!(t32 == 0ull) ? 1u : 0u);
-    const uint32_t t36 = 0u - t35;
-    const uint64_t t37 = t2 ? (t1 ? (0x4000000000000000ull - t13) : (0x4000000000000000ull + t13)) : (t1 ? t33 : (0x8000000000000000ull - (t33 >> ((t36 < 63u) ? t36 : 63u))));
+    const uint64_t t33 = certmath_internal_mulhi(certmath_internal_pow2((0ull - t32)), certmath_internal_scaled_erfc((((uint64_t)(UINT32_C(0)) << 32 | t16) << ((uint32_t)((certmath_internal_uint)(t21) - UINT32_C(92)))), 0x1480000000000000ull));
+    const uint32_t t34 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((uint32_t)((t24 >> t23))) + (uint32_t)((t30 >> t29))))) + ((t32 < t25) ? UINT32_C(1) : UINT32_C(0)));
+    const uint32_t t35 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t34))) - (!(t32 == 0ull) ? UINT32_C(1) : UINT32_C(0)));
+    const uint32_t t36 = (uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t35);
+    const uint64_t t37 = t2 ? (t1 ? (0x4000000000000000ull - t13) : (0x4000000000000000ull + t13)) : (t1 ? t33 : (0x8000000000000000ull - (t33 >> ((t36 < UINT32_C(63)) ? t36 : UINT32_C(63)))));
     const uint32_t t38 = certmath_internal_clz64(t37);
-    const uint32_t t39 = certmath_internal_round(((uint32_t)((t37 << t38) >> 32) >> 1u), true, ((((t2 || !t1) ? 1u : (t35 + 1u)) - t38) + 119u));
-    return (0x7f800000u < t0) ? 0x7fc00000u : ((t1 && !(t0 < 0x4120ddfcu)) ? 0u : t39);
+    const uint32_t t39 = certmath_internal_round(((uint32_t)((t37 << t38) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((t2 || !t1) ? UINT32_C(1) : ((uint32_t)((certmath_internal_uint)(t35) + UINT32_C(1))))) - t38))) + UINT32_C(119))));
+    return (UINT32_C(0x7f800000) < t0) ? UINT32_C(0x7fc00000) : ((t1 && !(t0 < UINT32_C(0x4120ddfc))) ? UINT32_C(0) : t39);
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_internal_inverse_erfc
-#define CERTMATH_INTERNAL_HAVE_certmath_internal_inverse_erfc
+#ifndef CERTMATH_INCLUDED_certmath_internal_inverse_erfc
+#define CERTMATH_INCLUDED_certmath_internal_inverse_erfc
 // Internal helper (requires caller preconditions): The x in Q4.60 with erfc(x) = 2^-(whole + frac), for whole + frac from 0.09 to 149.
 CERTMATH_INTERNAL_FN uint64_t certmath_internal_inverse_erfc(uint32_t whole, uint64_t frac) {
-    const uint64_t t0 = (uint64_t)((((whole + 2u) << 24u) | ((uint32_t)(frac >> 32) >> 8u))) << 32 | 0u;
-    const uint32_t t1 = certmath_internal_clz64(t0) & 0xfffffffeu;
+    const uint64_t t0 = (uint64_t)((((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(whole) + UINT32_C(2)))) << UINT32_C(24))) | ((uint32_t)(frac >> 32) >> UINT32_C(8)))) << 32 | UINT32_C(0);
+    const uint32_t t1 = certmath_internal_clz64(t0) & UINT32_C(0xfffffffe);
     const uint64_t t2 = t0 << t1;
     const uint64_t t3 = certmath_internal_inverse_root(t2);
-    const uint32_t t4 = t1 >> 1u;
-    const uint32_t t5 = (uint32_t)(t3 >> 32) >> (3u - t4);
-    const bool t6 = t5 < 0x62f4b8b9u;
-    const uint64_t t7 = ((uint64_t)((t6 ? (0x62f4b8b9u - t5) : (t5 - 0x62f4b8b9u))) * 0xd1b87e65u) << 2u;
+    const uint32_t t4 = t1 >> UINT32_C(1);
+    const uint32_t t5 = (uint32_t)(t3 >> 32) >> ((uint32_t)((certmath_internal_uint)(UINT32_C(3)) - t4));
+    const bool t6 = t5 < UINT32_C(0x62f4b8b9);
+    const uint64_t t7 = ((uint64_t)((t6 ? ((uint32_t)((certmath_internal_uint)(UINT32_C(0x62f4b8b9)) - t5)) : ((uint32_t)((certmath_internal_uint)(t5) - UINT32_C(0x62f4b8b9))))) * UINT32_C(0xd1b87e65)) << UINT32_C(2);
     const uint32_t t8 = (uint32_t)(certmath_internal_mulhi(t7, t7) >> 32);
-    const uint64_t t9 = (uint64_t)(t8) * (0x16ed10eu + (uint32_t)(((uint64_t)(t8) * (0x1e412fu + (uint32_t)(((uint64_t)(t8) * 0x273503u) >> 32))) >> 32));
-    const uint64_t t10 = ((uint64_t)(t8) * (0x830e7fafu + (uint32_t)(((uint64_t)(t8) * (0x9795f88u + (uint32_t)(t9 >> 32))) >> 32))) >> 3u;
+    const uint64_t t9 = (uint64_t)(t8) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x16ed10e)) + (uint32_t)(((uint64_t)(t8) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x1e412f)) + (uint32_t)(((uint64_t)(t8) * UINT32_C(0x273503)) >> 32)))) >> 32)));
+    const uint64_t t10 = ((uint64_t)(t8) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x830e7faf)) + (uint32_t)(((uint64_t)(t8) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x9795f88)) + (uint32_t)(t9 >> 32)))) >> 32)))) >> UINT32_C(3);
     const uint64_t t11 = 0x4857121b78a73949ull - t10;
-    const uint64_t t12 = (uint64_t)(t8) * (0x31a1541u + (uint32_t)(((uint64_t)(t8) * (0x12408edu - (uint32_t)(((uint64_t)(t8) * 0x7ab061u) >> 32))) >> 32));
-    const uint64_t t13 = ((uint64_t)(t8) * (0xb180bc9eu + (uint32_t)(((uint64_t)(t8) * (0x184e32ebu + (uint32_t)(t12 >> 32))) >> 32))) >> 7u;
+    const uint64_t t12 = (uint64_t)(t8) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x31a1541)) + (uint32_t)(((uint64_t)(t8) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x12408ed)) - (uint32_t)(((uint64_t)(t8) * UINT32_C(0x7ab061)) >> 32)))) >> 32)));
+    const uint64_t t13 = ((uint64_t)(t8) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0xb180bc9e)) + (uint32_t)(((uint64_t)(t8) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x184e32eb)) + (uint32_t)(t12 >> 32)))) >> 32)))) >> UINT32_C(7);
     const uint64_t t14 = certmath_internal_mulhi(t7, (0x30346ac42660b85cull + t13));
     const uint64_t t15 = (uint64_t)((uint32_t)((t6 ? (t11 + t14) : (t11 - t14)) >> 32)) * (uint32_t)(certmath_internal_mulhi(t2, t3) >> 32);
-    const uint32_t t16 = ((uint32_t)((t15 >> (t4 + 37u))) + 1u) >> 1u;
-    const uint64_t t17 = (uint64_t)(0u) << 32 | t16;
+    const uint32_t t16 = ((uint32_t)((certmath_internal_uint)((uint32_t)((t15 >> ((uint32_t)((certmath_internal_uint)(t4) + UINT32_C(37)))))) + UINT32_C(1))) >> UINT32_C(1);
+    const uint64_t t17 = (uint64_t)(UINT32_C(0)) << 32 | t16;
     const uint64_t t18 = (uint64_t)(t16) * t16;
-    const uint32_t t19 = (uint32_t)((t18 >> 24u));
-    const uint64_t t20 = ((uint64_t)(t19) * 0x5c17f0bbu) + ((uint64_t)(0u) << 32 | (uint32_t)(((uint64_t)(t19) * 0xbe87fed0u) >> 32));
-    const uint64_t t21 = ((uint64_t)(t19) * 0xb8aa3b29u) + ((uint64_t)(0u) << 32 | (uint32_t)(t20 >> 32));
-    const uint64_t t22 = (uint64_t)(0u) << 32 | (uint32_t)(t21 >> 32);
-    const uint64_t t23 = (((uint64_t)((uint32_t)(t21)) << 32 | (uint32_t)(t20)) >> 15u) | (t22 << 49u);
-    const uint32_t t24 = (uint32_t)(t18) & 0xffffffu;
-    const uint64_t t25 = ((uint64_t)(t24) * 0x5c17f0bbu) + ((uint64_t)(0u) << 32 | (uint32_t)(((uint64_t)(t24) * 0xbe87fed0u) >> 32));
-    const uint64_t t26 = ((uint64_t)(t24) * 0xb8aa3b29u) + ((uint64_t)(0u) << 32 | (uint32_t)(t25 >> 32));
-    const uint64_t t27 = (uint64_t)(0u) << 32 | (uint32_t)(t26 >> 32);
-    const uint64_t t28 = t23 + ((((uint64_t)((uint32_t)(t26)) << 32 | (uint32_t)(t25)) >> 39u) | (t27 << 25u));
+    const uint32_t t19 = (uint32_t)((t18 >> UINT32_C(24)));
+    const uint64_t t20 = ((uint64_t)(t19) * UINT32_C(0x5c17f0bb)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(((uint64_t)(t19) * UINT32_C(0xbe87fed0)) >> 32));
+    const uint64_t t21 = ((uint64_t)(t19) * UINT32_C(0xb8aa3b29)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t20 >> 32));
+    const uint64_t t22 = (uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t21 >> 32);
+    const uint64_t t23 = (((uint64_t)((uint32_t)(t21)) << 32 | (uint32_t)(t20)) >> UINT32_C(15)) | (t22 << UINT32_C(49));
+    const uint32_t t24 = (uint32_t)(t18) & UINT32_C(0xffffff);
+    const uint64_t t25 = ((uint64_t)(t24) * UINT32_C(0x5c17f0bb)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(((uint64_t)(t24) * UINT32_C(0xbe87fed0)) >> 32));
+    const uint64_t t26 = ((uint64_t)(t24) * UINT32_C(0xb8aa3b29)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t25 >> 32));
+    const uint64_t t27 = (uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t26 >> 32);
+    const uint64_t t28 = t23 + ((((uint64_t)((uint32_t)(t26)) << 32 | (uint32_t)(t25)) >> UINT32_C(39)) | (t27 << UINT32_C(25)));
     const uint64_t t29 = frac - t28;
-    const uint32_t t30 = ((uint32_t)((t22 >> 15u)) + (uint32_t)((t27 >> 39u))) + ((t28 < t23) ? 1u : 0u);
-    const uint32_t t31 = (0u - ((whole - t30) - ((frac < t28) ? 1u : 0u))) - (!(t29 == 0ull) ? 1u : 0u);
-    const uint32_t t32 = 0u - t31;
-    const uint64_t t33 = certmath_internal_scaled_erfc((t17 << 38u), 0x1480000000000000ull) - (certmath_internal_pow2((0ull - t29)) >> ((t32 < 63u) ? t32 : 63u));
-    const bool t34 = !((uint32_t)(t33 >> 32) < 0x80000000u);
-    const uint64_t t35 = certmath_internal_mulhi(((t34 ? (0ull - t33) : t33) << 1u), 0xe2dfc48da77b553dull);
-    const uint64_t t36 = certmath_internal_mulhi32((t35 << 4u), (t16 << 8u));
-    const uint64_t t37 = t35 + certmath_internal_mulhi32(certmath_internal_mulhi(t35, ((certmath_internal_mulhi(t36, t36) << 2u) + certmath_internal_mulhi(t35, t35))), 0x55555555u);
-    const uint64_t t38 = (t17 << 40u) + ((((t34 ? (0ull - t37) : t37) + certmath_internal_mulhi(t35, t36)) + 0x8000000000000000ull) >> 4u);
+    const uint32_t t30 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((uint32_t)((t22 >> UINT32_C(15)))) + (uint32_t)((t27 >> UINT32_C(39)))))) + ((t28 < t23) ? UINT32_C(1) : UINT32_C(0)));
+    const uint32_t t31 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(whole) - t30))) - ((frac < t28) ? UINT32_C(1) : UINT32_C(0))))))) - (!(t29 == 0ull) ? UINT32_C(1) : UINT32_C(0)));
+    const uint32_t t32 = (uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t31);
+    const uint64_t t33 = certmath_internal_scaled_erfc((t17 << UINT32_C(38)), 0x1480000000000000ull) - (certmath_internal_pow2((0ull - t29)) >> ((t32 < UINT32_C(63)) ? t32 : UINT32_C(63)));
+    const bool t34 = !((uint32_t)(t33 >> 32) < UINT32_C(0x80000000));
+    const uint64_t t35 = certmath_internal_mulhi(((t34 ? (0ull - t33) : t33) << UINT32_C(1)), 0xe2dfc48da77b553dull);
+    const uint64_t t36 = certmath_internal_mulhi32((t35 << UINT32_C(4)), ((uint32_t)((certmath_internal_uint)(t16) << UINT32_C(8))));
+    const uint64_t t37 = t35 + certmath_internal_mulhi32(certmath_internal_mulhi(t35, ((certmath_internal_mulhi(t36, t36) << UINT32_C(2)) + certmath_internal_mulhi(t35, t35))), UINT32_C(0x55555555));
+    const uint64_t t38 = (t17 << UINT32_C(40)) + ((((t34 ? (0ull - t37) : t37) + certmath_internal_mulhi(t35, t36)) + 0x8000000000000000ull) >> UINT32_C(4));
     return t38 - 0x800000000000000ull;
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_erfinv_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_erfinv_bits
+#ifndef CERTMATH_INCLUDED_certmath_erfinv_bits
+#define CERTMATH_INCLUDED_certmath_erfinv_bits
 // Inverse of the error function.
 CERTMATH_INTERNAL_FN uint32_t certmath_erfinv_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const bool t1 = t0 < 0x3d800000u;
-    const uint32_t t2 = t1 ? t0 : 0x3d800000u;
-    const bool t3 = t2 < 0x800000u;
-    const uint32_t t4 = certmath_internal_clz((t3 ? (t2 | 1u) : 0x800000u)) - 8u;
-    const uint64_t t5 = (uint64_t)(0u) << 32 | (((t2 << t4) & 0x7fffffu) | 0x800000u);
-    const uint32_t t6 = ((t2 >> 23u) + (t3 ? 1u : 0u)) - t4;
-    const uint64_t t7 = t5 << (((t6 ^ 0x80000000u) < 0x80000056u) ? 0u : (t6 - 86u));
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const bool t1 = t0 < UINT32_C(0x3d800000);
+    const uint32_t t2 = t1 ? t0 : UINT32_C(0x3d800000);
+    const bool t3 = t2 < UINT32_C(0x800000);
+    const uint32_t t4 = (uint32_t)((certmath_internal_uint)(certmath_internal_clz((t3 ? (t2 | UINT32_C(1)) : UINT32_C(0x800000)))) - UINT32_C(8));
+    const uint64_t t5 = (uint64_t)(UINT32_C(0)) << 32 | ((((uint32_t)((certmath_internal_uint)(t2) << t4)) & UINT32_C(0x7fffff)) | UINT32_C(0x800000));
+    const uint32_t t6 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t2 >> UINT32_C(23))) + (t3 ? UINT32_C(1) : UINT32_C(0))))) - t4);
+    const uint64_t t7 = t5 << (((t6 ^ UINT32_C(0x80000000)) < UINT32_C(0x80000056)) ? UINT32_C(0) : ((uint32_t)((certmath_internal_uint)(t6) - UINT32_C(86))));
     const uint64_t t8 = certmath_internal_mulhi(t7, t7);
     const uint32_t t9 = (uint32_t)(t8 >> 32);
-    const uint64_t t10 = (uint64_t)(t9) * (0x69f21722u + (uint32_t)(((uint64_t)(t9) * (0x57bac752u + (uint32_t)(((uint64_t)(t9) * 0x4aaea62eu) >> 32))) >> 32));
-    const uint64_t t11 = 0x1053c2c0ab91c507ull + certmath_internal_mulhi(t8, (0xb1423e23eed23deull + (certmath_internal_mulhi32(t8, (0x85098c4eu + (uint32_t)(t10 >> 32))) >> 4u)));
-    const uint32_t t12 = t1 ? 0x3d800000u : t0;
-    const uint32_t t13 = (t12 < 0x3f7fffffu) ? t12 : 0x3f7fffffu;
-    const uint64_t t14 = 0ull - (((uint64_t)(0u) << 32 | ((t13 & 0x7fffffu) | 0x800000u)) << ((t13 >> 23u) - 86u));
+    const uint64_t t10 = (uint64_t)(t9) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x69f21722)) + (uint32_t)(((uint64_t)(t9) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x57bac752)) + (uint32_t)(((uint64_t)(t9) * UINT32_C(0x4aaea62e)) >> 32)))) >> 32)));
+    const uint64_t t11 = 0x1053c2c0ab91c507ull + certmath_internal_mulhi(t8, (0xb1423e23eed23deull + (certmath_internal_mulhi32(t8, ((uint32_t)((certmath_internal_uint)(UINT32_C(0x85098c4e)) + (uint32_t)(t10 >> 32)))) >> UINT32_C(4))));
+    const uint32_t t12 = t1 ? UINT32_C(0x3d800000) : t0;
+    const uint32_t t13 = (t12 < UINT32_C(0x3f7fffff)) ? t12 : UINT32_C(0x3f7fffff);
+    const uint64_t t14 = 0ull - (((uint64_t)(UINT32_C(0)) << 32 | ((t13 & UINT32_C(0x7fffff)) | UINT32_C(0x800000))) << ((uint32_t)((certmath_internal_uint)((t13 >> UINT32_C(23))) - UINT32_C(86))));
     const uint32_t t15 = certmath_internal_clz64(t14);
     const uint64_t t16 = certmath_internal_log2_fraction((t14 << t15));
-    const uint32_t t17 = (0u - ((0u - t15) - 1u)) - (!(t16 == 0ull) ? 1u : 0u);
-    const uint64_t t18 = t1 ? certmath_internal_mulhi((t5 << 40u), (0x716fe246d3bdaa9eull + certmath_internal_mulhi(t8, (0x1db29fb2fee5e3f6ull + certmath_internal_mulhi(t8, t11))))) : certmath_internal_inverse_erfc(t17, (0ull - t16));
+    const uint32_t t17 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t15))) - UINT32_C(1)))))) - (!(t16 == 0ull) ? UINT32_C(1) : UINT32_C(0)));
+    const uint64_t t18 = t1 ? certmath_internal_mulhi((t5 << UINT32_C(40)), (0x716fe246d3bdaa9eull + certmath_internal_mulhi(t8, (0x1db29fb2fee5e3f6ull + certmath_internal_mulhi(t8, t11))))) : certmath_internal_inverse_erfc(t17, (0ull - t16));
     const uint32_t t19 = certmath_internal_clz64(t18);
-    const uint32_t t20 = certmath_internal_round(((uint32_t)((t18 << t19) >> 32) >> 1u), true, (((t1 ? (t6 - 126u) : 3u) - t19) + 119u));
-    const uint32_t t21 = (t0 == 0u) ? x : ((t0 == 0x3f800000u) ? (x ^ 0x40000000u) : (t20 | (x & 0x80000000u)));
-    return (0x3f800000u < t0) ? 0x7fc00000u : t21;
+    const uint32_t t20 = certmath_internal_round(((uint32_t)((t18 << t19) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t1 ? ((uint32_t)((certmath_internal_uint)(t6) - UINT32_C(126))) : UINT32_C(3))) - t19))) + UINT32_C(119))));
+    const uint32_t t21 = (t0 == UINT32_C(0)) ? x : ((t0 == UINT32_C(0x3f800000)) ? (x ^ UINT32_C(0x40000000)) : (t20 | (x & UINT32_C(0x80000000))));
+    return (UINT32_C(0x3f800000) < t0) ? UINT32_C(0x7fc00000) : t21;
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_ndtri_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_ndtri_bits
+#ifndef CERTMATH_INCLUDED_certmath_ndtri_bits
+#define CERTMATH_INCLUDED_certmath_ndtri_bits
 // Quantile of the normal distribution: the value a standard normal variable is below with probability x.
 CERTMATH_INTERNAL_FN uint32_t certmath_ndtri_bits(uint32_t x) {
-    const uint32_t t0 = (x < 1u) ? 1u : x;
-    const uint32_t t1 = (t0 < 0x3f7fffffu) ? t0 : 0x3f7fffffu;
-    const bool t2 = t1 < 0x3e800000u;
-    const bool t3 = t1 < 0x3f000000u;
-    const uint32_t t4 = t2 ? 0x3e800000u : t1;
-    const uint32_t t5 = (t4 < 0x3f7fffffu) ? t4 : 0x3f7fffffu;
-    const uint64_t t6 = ((uint64_t)(0u) << 32 | ((t5 & 0x7fffffu) | 0x800000u)) << ((t5 >> 23u) - 86u);
-    const uint64_t t7 = t6 << 1u;
+    const uint32_t t0 = (x < UINT32_C(1)) ? UINT32_C(1) : x;
+    const uint32_t t1 = (t0 < UINT32_C(0x3f7fffff)) ? t0 : UINT32_C(0x3f7fffff);
+    const bool t2 = t1 < UINT32_C(0x3e800000);
+    const bool t3 = t1 < UINT32_C(0x3f000000);
+    const uint32_t t4 = t2 ? UINT32_C(0x3e800000) : t1;
+    const uint32_t t5 = (t4 < UINT32_C(0x3f7fffff)) ? t4 : UINT32_C(0x3f7fffff);
+    const uint64_t t6 = ((uint64_t)(UINT32_C(0)) << 32 | ((t5 & UINT32_C(0x7fffff)) | UINT32_C(0x800000))) << ((uint32_t)((certmath_internal_uint)((t5 >> UINT32_C(23))) - UINT32_C(86)));
+    const uint64_t t7 = t6 << UINT32_C(1);
     const uint64_t t8 = t3 ? (0ull - t7) : t7;
     const uint64_t t9 = (t8 == 0ull) ? 1ull : t8;
-    const bool t10 = !t2 && ((uint32_t)(t9 >> 32) < 0x10000000u);
+    const bool t10 = !t2 && ((uint32_t)(t9 >> 32) < UINT32_C(0x10000000));
     const uint32_t t11 = certmath_internal_clz64(t9);
     const uint64_t t12 = certmath_internal_mulhi(t9, t9);
     const uint32_t t13 = (uint32_t)(t12 >> 32);
-    const uint64_t t14 = (uint64_t)(t13) * (0x95d46d94u + (uint32_t)(((uint64_t)(t13) * (0x7c118261u + (uint32_t)(((uint64_t)(t13) * 0x699dda59u) >> 32))) >> 32));
-    const uint64_t t15 = 0x171713082d9a2a98ull + certmath_internal_mulhi(t12, (0xfaae86bc7d3892cull + (certmath_internal_mulhi32(t12, (0xbc24a579u + (uint32_t)(t14 >> 32))) >> 4u)));
-    const bool t16 = t1 < 0x800000u;
-    const uint32_t t17 = certmath_internal_clz((t16 ? (t1 | 1u) : 0x800000u)) - 8u;
+    const uint64_t t14 = (uint64_t)(t13) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x95d46d94)) + (uint32_t)(((uint64_t)(t13) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x7c118261)) + (uint32_t)(((uint64_t)(t13) * UINT32_C(0x699dda59)) >> 32)))) >> 32)));
+    const uint64_t t15 = 0x171713082d9a2a98ull + certmath_internal_mulhi(t12, (0xfaae86bc7d3892cull + (certmath_internal_mulhi32(t12, ((uint32_t)((certmath_internal_uint)(UINT32_C(0xbc24a579)) + (uint32_t)(t14 >> 32)))) >> UINT32_C(4))));
+    const bool t16 = t1 < UINT32_C(0x800000);
+    const uint32_t t17 = (uint32_t)((certmath_internal_uint)(certmath_internal_clz((t16 ? (t1 | UINT32_C(1)) : UINT32_C(0x800000)))) - UINT32_C(8));
     const uint64_t t18 = 0ull - t6;
     const uint32_t t19 = certmath_internal_clz64(t18);
-    const uint32_t t20 = t3 ? ((((t1 >> 23u) + (t16 ? 1u : 0u)) - t17) - 126u) : (0u - t19);
-    const uint64_t t21 = t3 ? (((uint64_t)(0u) << 32 | (((t1 << t17) & 0x7fffffu) | 0x800000u)) << 40u) : (t18 << t19);
+    const uint32_t t20 = t3 ? ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t1 >> UINT32_C(23))) + (t16 ? UINT32_C(1) : UINT32_C(0))))) - t17))) - UINT32_C(126))) : ((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t19));
+    const uint64_t t21 = t3 ? (((uint64_t)(UINT32_C(0)) << 32 | ((((uint32_t)((certmath_internal_uint)(t1) << t17)) & UINT32_C(0x7fffff)) | UINT32_C(0x800000))) << UINT32_C(40)) : (t18 << t19);
     const uint64_t t22 = certmath_internal_log2_fraction(t21);
-    const uint64_t t23 = certmath_internal_inverse_erfc(((0u - t20) - (!(t22 == 0ull) ? 1u : 0u)), (0ull - t22));
+    const uint64_t t23 = certmath_internal_inverse_erfc(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t20))) - (!(t22 == 0ull) ? UINT32_C(1) : UINT32_C(0)))), (0ull - t22));
     const uint64_t t24 = t10 ? certmath_internal_mulhi((t9 << t11), (0xa06c98ffb1382cb3ull + certmath_internal_mulhi(t12, (0x29ffbbd5445b908cull + certmath_internal_mulhi(t12, t15))))) : certmath_internal_mulhi(t23, 0xb504f333f9de6484ull);
     const uint32_t t25 = certmath_internal_clz64(t24);
-    const uint32_t t26 = certmath_internal_round(((uint32_t)((t24 << t25) >> 32) >> 1u), true, (((t10 ? (0u - t11) : 4u) - t25) + 119u));
-    const uint32_t t27 = (x == 0x3f800000u) ? 0x7f800000u : ((x == 0x3f000000u) ? 0u : (t26 | ((t3 ? 1u : 0u) << 31u)));
-    return ((x & 0x7fffffffu) == 0u) ? 0xff800000u : ((0x3f800000u < x) ? 0x7fc00000u : t27);
+    const uint32_t t26 = certmath_internal_round(((uint32_t)((t24 << t25) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t10 ? ((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t11)) : UINT32_C(4))) - t25))) + UINT32_C(119))));
+    const uint32_t t27 = (x == UINT32_C(0x3f800000)) ? UINT32_C(0x7f800000) : ((x == UINT32_C(0x3f000000)) ? UINT32_C(0) : (t26 | ((uint32_t)((certmath_internal_uint)((t3 ? UINT32_C(1) : UINT32_C(0))) << UINT32_C(31)))));
+    return ((x & UINT32_C(0x7fffffff)) == UINT32_C(0)) ? UINT32_C(0xff800000) : ((UINT32_C(0x3f800000) < x) ? UINT32_C(0x7fc00000) : t27);
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_sigmoid_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_sigmoid_bits
+#ifndef CERTMATH_INCLUDED_certmath_sigmoid_bits
+#define CERTMATH_INCLUDED_certmath_sigmoid_bits
 // Logistic function, 1 / (1 + e^-x).
 CERTMATH_INTERNAL_FN uint32_t certmath_sigmoid_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const bool t1 = t0 < 0x3c800000u;
-    const bool t2 = x < 0x80000000u;
-    const uint32_t t3 = t1 ? t0 : 0x3c800000u;
-    const bool t4 = t3 < 0x800000u;
-    const uint32_t t5 = certmath_internal_clz((t4 ? (t3 | 1u) : 0x800000u)) - 8u;
-    const uint64_t t6 = (uint64_t)(0u) << 32 | (((t3 << t5) & 0x7fffffu) | 0x800000u);
-    const uint32_t t7 = ((t3 >> 23u) + (t4 ? 1u : 0u)) - t5;
-    const uint64_t t8 = t6 << (((t7 ^ 0x80000000u) < 0x80000056u) ? 0u : (t7 - 86u));
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const bool t1 = t0 < UINT32_C(0x3c800000);
+    const bool t2 = x < UINT32_C(0x80000000);
+    const uint32_t t3 = t1 ? t0 : UINT32_C(0x3c800000);
+    const bool t4 = t3 < UINT32_C(0x800000);
+    const uint32_t t5 = (uint32_t)((certmath_internal_uint)(certmath_internal_clz((t4 ? (t3 | UINT32_C(1)) : UINT32_C(0x800000)))) - UINT32_C(8));
+    const uint64_t t6 = (uint64_t)(UINT32_C(0)) << 32 | ((((uint32_t)((certmath_internal_uint)(t3) << t5)) & UINT32_C(0x7fffff)) | UINT32_C(0x800000));
+    const uint32_t t7 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t3 >> UINT32_C(23))) + (t4 ? UINT32_C(1) : UINT32_C(0))))) - t5);
+    const uint64_t t8 = t6 << (((t7 ^ UINT32_C(0x80000000)) < UINT32_C(0x80000056)) ? UINT32_C(0) : ((uint32_t)((certmath_internal_uint)(t7) - UINT32_C(86))));
     const uint64_t t9 = certmath_internal_mulhi(t8, t8);
     const uint32_t t10 = (uint32_t)(t9 >> 32);
-    const uint64_t t11 = certmath_internal_mulhi32(t9, (0x88888889u - (uint32_t)(((uint64_t)(t10) * (0xdd0dd0eu - (uint32_t)(((uint64_t)(t10) * 0x1664f49u) >> 32))) >> 32)));
-    const uint32_t t12 = 0u - (t7 - 126u);
-    const uint64_t t13 = certmath_internal_mulhi((t6 << 40u), (0x2000000000000000ull - certmath_internal_mulhi(t9, (0x2aaaaaaaaaaaaabull - (t11 >> 9u))))) >> ((t12 < 63u) ? t12 : 63u);
-    const uint32_t t14 = t1 ? 0x3c800000u : t0;
-    const uint32_t t15 = (t14 < 0x42cff1b4u) ? t14 : 0x42cff1b4u;
-    const uint32_t t16 = (t15 & 0x7fffffu) | 0x800000u;
-    const uint64_t t17 = ((uint64_t)(t16) * 0x5c17f0bbu) + ((uint64_t)(0u) << 32 | (uint32_t)(((uint64_t)(t16) * 0xbe87fed0u) >> 32));
-    const uint64_t t18 = ((uint64_t)(t16) * 0xb8aa3b29u) + ((uint64_t)(0u) << 32 | (uint32_t)(t17 >> 32));
-    const uint32_t t19 = 149u - (t15 >> 23u);
-    const uint64_t t20 = (uint64_t)(0u) << 32 | (uint32_t)(t18 >> 32);
-    const uint64_t t21 = (((uint64_t)((uint32_t)(t18)) << 32 | (uint32_t)(t17)) >> t19) | (t20 << (64u - t19));
+    const uint64_t t11 = certmath_internal_mulhi32(t9, ((uint32_t)((certmath_internal_uint)(UINT32_C(0x88888889)) - (uint32_t)(((uint64_t)(t10) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0xdd0dd0e)) - (uint32_t)(((uint64_t)(t10) * UINT32_C(0x1664f49)) >> 32)))) >> 32))));
+    const uint32_t t12 = (uint32_t)((certmath_internal_uint)(UINT32_C(0)) - ((uint32_t)((certmath_internal_uint)(t7) - UINT32_C(126))));
+    const uint64_t t13 = certmath_internal_mulhi((t6 << UINT32_C(40)), (0x2000000000000000ull - certmath_internal_mulhi(t9, (0x2aaaaaaaaaaaaabull - (t11 >> UINT32_C(9)))))) >> ((t12 < UINT32_C(63)) ? t12 : UINT32_C(63));
+    const uint32_t t14 = t1 ? UINT32_C(0x3c800000) : t0;
+    const uint32_t t15 = (t14 < UINT32_C(0x42cff1b4)) ? t14 : UINT32_C(0x42cff1b4);
+    const uint32_t t16 = (t15 & UINT32_C(0x7fffff)) | UINT32_C(0x800000);
+    const uint64_t t17 = ((uint64_t)(t16) * UINT32_C(0x5c17f0bb)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(((uint64_t)(t16) * UINT32_C(0xbe87fed0)) >> 32));
+    const uint64_t t18 = ((uint64_t)(t16) * UINT32_C(0xb8aa3b29)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t17 >> 32));
+    const uint32_t t19 = (uint32_t)((certmath_internal_uint)(UINT32_C(149)) - (t15 >> UINT32_C(23)));
+    const uint64_t t20 = (uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t18 >> 32);
+    const uint64_t t21 = (((uint64_t)((uint32_t)(t18)) << 32 | (uint32_t)(t17)) >> t19) | (t20 << ((uint32_t)((certmath_internal_uint)(UINT32_C(64)) - t19)));
     const uint64_t t22 = certmath_internal_pow2((0ull - t21));
     const uint64_t t23 = t2 ? 0x8000000000000000ull : t22;
     const uint32_t t24 = certmath_internal_clz64(t23);
-    const uint32_t t25 = (0u - (uint32_t)((t20 >> t19))) - (!(t21 == 0ull) ? 1u : 0u);
-    const uint32_t t26 = 0u - t25;
-    const uint64_t t27 = 0x8000000000000000ull + (t22 >> ((t26 < 63u) ? t26 : 63u));
+    const uint32_t t25 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - (uint32_t)((t20 >> t19))))) - (!(t21 == 0ull) ? UINT32_C(1) : UINT32_C(0)));
+    const uint32_t t26 = (uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t25);
+    const uint64_t t27 = 0x8000000000000000ull + (t22 >> ((t26 < UINT32_C(63)) ? t26 : UINT32_C(63)));
     const uint32_t t28 = certmath_internal_clz64(t27);
-    const uint64_t t29 = t1 ? (t2 ? (0x4000000000000000ull + t13) : (0x4000000000000000ull + ~t13)) : certmath_internal_divide(((t23 << t24) >> 1u), (t27 << t28));
+    const uint64_t t29 = t1 ? (t2 ? (0x4000000000000000ull + t13) : (0x4000000000000000ull + ~t13)) : certmath_internal_divide(((t23 << t24) >> UINT32_C(1)), (t27 << t28));
     const uint32_t t30 = certmath_internal_clz64(t29);
-    const uint32_t t31 = certmath_internal_round(((uint32_t)((t29 << t30) >> 32) >> 1u), true, (((t1 ? 0u : ((t28 - t24) + (t2 ? 0u : t25))) - t30) + 119u));
-    return (0x7f800000u < t0) ? 0x7fc00000u : (!(x < 0xc2cff1b5u) ? 0u : t31);
+    const uint32_t t31 = certmath_internal_round(((uint32_t)((t29 << t30) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t1 ? UINT32_C(0) : ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t28) - t24))) + (t2 ? UINT32_C(0) : t25))))) - t30))) + UINT32_C(119))));
+    return (UINT32_C(0x7f800000) < t0) ? UINT32_C(0x7fc00000) : (!(x < UINT32_C(0xc2cff1b5)) ? UINT32_C(0) : t31);
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_silu_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_silu_bits
+#ifndef CERTMATH_INCLUDED_certmath_silu_bits
+#define CERTMATH_INCLUDED_certmath_silu_bits
 // x / (1 + e^-x), also called swish.
 CERTMATH_INTERNAL_FN uint32_t certmath_silu_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const bool t1 = x < 0x80000000u;
-    const uint32_t t2 = (t0 < 2u) ? 2u : t0;
-    const uint32_t t3 = (t2 < 0x7f7fffffu) ? t2 : 0x7f7fffffu;
-    const bool t4 = t3 < 0x800000u;
-    const uint32_t t5 = certmath_internal_clz((t4 ? (t3 | 1u) : 0x800000u)) - 8u;
-    const bool t6 = t0 < 0x3c800000u;
-    const uint32_t t7 = t6 ? t0 : 0x3c800000u;
-    const bool t8 = t7 < 0x800000u;
-    const uint32_t t9 = certmath_internal_clz((t8 ? (t7 | 1u) : 0x800000u)) - 8u;
-    const uint64_t t10 = (uint64_t)(0u) << 32 | (((t7 << t9) & 0x7fffffu) | 0x800000u);
-    const uint32_t t11 = ((t7 >> 23u) + (t8 ? 1u : 0u)) - t9;
-    const uint64_t t12 = t10 << (((t11 ^ 0x80000000u) < 0x80000056u) ? 0u : (t11 - 86u));
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const bool t1 = x < UINT32_C(0x80000000);
+    const uint32_t t2 = (t0 < UINT32_C(2)) ? UINT32_C(2) : t0;
+    const uint32_t t3 = (t2 < UINT32_C(0x7f7fffff)) ? t2 : UINT32_C(0x7f7fffff);
+    const bool t4 = t3 < UINT32_C(0x800000);
+    const uint32_t t5 = (uint32_t)((certmath_internal_uint)(certmath_internal_clz((t4 ? (t3 | UINT32_C(1)) : UINT32_C(0x800000)))) - UINT32_C(8));
+    const bool t6 = t0 < UINT32_C(0x3c800000);
+    const uint32_t t7 = t6 ? t0 : UINT32_C(0x3c800000);
+    const bool t8 = t7 < UINT32_C(0x800000);
+    const uint32_t t9 = (uint32_t)((certmath_internal_uint)(certmath_internal_clz((t8 ? (t7 | UINT32_C(1)) : UINT32_C(0x800000)))) - UINT32_C(8));
+    const uint64_t t10 = (uint64_t)(UINT32_C(0)) << 32 | ((((uint32_t)((certmath_internal_uint)(t7) << t9)) & UINT32_C(0x7fffff)) | UINT32_C(0x800000));
+    const uint32_t t11 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t7 >> UINT32_C(23))) + (t8 ? UINT32_C(1) : UINT32_C(0))))) - t9);
+    const uint64_t t12 = t10 << (((t11 ^ UINT32_C(0x80000000)) < UINT32_C(0x80000056)) ? UINT32_C(0) : ((uint32_t)((certmath_internal_uint)(t11) - UINT32_C(86))));
     const uint64_t t13 = certmath_internal_mulhi(t12, t12);
     const uint32_t t14 = (uint32_t)(t13 >> 32);
-    const uint64_t t15 = certmath_internal_mulhi32(t13, (0x88888889u - (uint32_t)(((uint64_t)(t14) * (0xdd0dd0eu - (uint32_t)(((uint64_t)(t14) * 0x1664f49u) >> 32))) >> 32)));
-    const uint32_t t16 = 0u - (t11 - 126u);
-    const uint64_t t17 = certmath_internal_mulhi((t10 << 40u), (0x2000000000000000ull - certmath_internal_mulhi(t13, (0x2aaaaaaaaaaaaabull - (t15 >> 9u))))) >> ((t16 < 63u) ? t16 : 63u);
-    const uint32_t t18 = t6 ? 0x3c800000u : t0;
-    const uint32_t t19 = (t18 < 0x42d95213u) ? t18 : 0x42d95213u;
-    const uint32_t t20 = (t19 & 0x7fffffu) | 0x800000u;
-    const uint64_t t21 = ((uint64_t)(t20) * 0x5c17f0bbu) + ((uint64_t)(0u) << 32 | (uint32_t)(((uint64_t)(t20) * 0xbe87fed0u) >> 32));
-    const uint64_t t22 = ((uint64_t)(t20) * 0xb8aa3b29u) + ((uint64_t)(0u) << 32 | (uint32_t)(t21 >> 32));
-    const uint32_t t23 = 149u - (t19 >> 23u);
-    const uint64_t t24 = (uint64_t)(0u) << 32 | (uint32_t)(t22 >> 32);
-    const uint64_t t25 = (((uint64_t)((uint32_t)(t22)) << 32 | (uint32_t)(t21)) >> t23) | (t24 << (64u - t23));
+    const uint64_t t15 = certmath_internal_mulhi32(t13, ((uint32_t)((certmath_internal_uint)(UINT32_C(0x88888889)) - (uint32_t)(((uint64_t)(t14) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0xdd0dd0e)) - (uint32_t)(((uint64_t)(t14) * UINT32_C(0x1664f49)) >> 32)))) >> 32))));
+    const uint32_t t16 = (uint32_t)((certmath_internal_uint)(UINT32_C(0)) - ((uint32_t)((certmath_internal_uint)(t11) - UINT32_C(126))));
+    const uint64_t t17 = certmath_internal_mulhi((t10 << UINT32_C(40)), (0x2000000000000000ull - certmath_internal_mulhi(t13, (0x2aaaaaaaaaaaaabull - (t15 >> UINT32_C(9)))))) >> ((t16 < UINT32_C(63)) ? t16 : UINT32_C(63));
+    const uint32_t t18 = t6 ? UINT32_C(0x3c800000) : t0;
+    const uint32_t t19 = (t18 < UINT32_C(0x42d95213)) ? t18 : UINT32_C(0x42d95213);
+    const uint32_t t20 = (t19 & UINT32_C(0x7fffff)) | UINT32_C(0x800000);
+    const uint64_t t21 = ((uint64_t)(t20) * UINT32_C(0x5c17f0bb)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(((uint64_t)(t20) * UINT32_C(0xbe87fed0)) >> 32));
+    const uint64_t t22 = ((uint64_t)(t20) * UINT32_C(0xb8aa3b29)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t21 >> 32));
+    const uint32_t t23 = (uint32_t)((certmath_internal_uint)(UINT32_C(149)) - (t19 >> UINT32_C(23)));
+    const uint64_t t24 = (uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t22 >> 32);
+    const uint64_t t25 = (((uint64_t)((uint32_t)(t22)) << 32 | (uint32_t)(t21)) >> t23) | (t24 << ((uint32_t)((certmath_internal_uint)(UINT32_C(64)) - t23)));
     const uint64_t t26 = certmath_internal_pow2((0ull - t25));
     const uint64_t t27 = t1 ? 0x8000000000000000ull : t26;
     const uint32_t t28 = certmath_internal_clz64(t27);
-    const uint32_t t29 = (0u - (uint32_t)((t24 >> t23))) - (!(t25 == 0ull) ? 1u : 0u);
-    const uint32_t t30 = 0u - t29;
-    const uint64_t t31 = 0x8000000000000000ull + (t26 >> ((t30 < 63u) ? t30 : 63u));
+    const uint32_t t29 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - (uint32_t)((t24 >> t23))))) - (!(t25 == 0ull) ? UINT32_C(1) : UINT32_C(0)));
+    const uint32_t t30 = (uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t29);
+    const uint64_t t31 = 0x8000000000000000ull + (t26 >> ((t30 < UINT32_C(63)) ? t30 : UINT32_C(63)));
     const uint32_t t32 = certmath_internal_clz64(t31);
-    const uint64_t t33 = t6 ? (t1 ? (0x4000000000000000ull + t17) : (0x4000000000000000ull + ~t17)) : certmath_internal_divide(((t27 << t28) >> 1u), (t31 << t32));
-    const uint64_t t34 = certmath_internal_mulhi((((uint64_t)(0u) << 32 | (((t3 << t5) & 0x7fffffu) | 0x800000u)) << 40u), t33);
+    const uint64_t t33 = t6 ? (t1 ? (0x4000000000000000ull + t17) : (0x4000000000000000ull + ~t17)) : certmath_internal_divide(((t27 << t28) >> UINT32_C(1)), (t31 << t32));
+    const uint64_t t34 = certmath_internal_mulhi((((uint64_t)(UINT32_C(0)) << 32 | ((((uint32_t)((certmath_internal_uint)(t3) << t5)) & UINT32_C(0x7fffff)) | UINT32_C(0x800000))) << UINT32_C(40)), t33);
     const uint32_t t35 = certmath_internal_clz64(t34);
-    const uint32_t t36 = ((((t3 >> 23u) + (t4 ? 1u : 0u)) - t5) - 126u) + (t6 ? 0u : ((t32 - t28) + (t1 ? 0u : t29)));
-    const uint32_t t37 = certmath_internal_round(((uint32_t)((t34 << t35) >> 32) >> 1u), true, ((t36 - t35) + 119u)) | (x & 0x80000000u);
-    const uint32_t t38 = (!t1 && (!(t0 < 0x42d95214u) || (t0 == 1u))) ? 0x80000000u : t37;
-    return (0x7f800000u < t0) ? 0x7fc00000u : (((t0 == 0u) || (x == 0x7f800000u)) ? x : t38);
+    const uint32_t t36 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t3 >> UINT32_C(23))) + (t4 ? UINT32_C(1) : UINT32_C(0))))) - t5))) - UINT32_C(126)))) + (t6 ? UINT32_C(0) : ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t32) - t28))) + (t1 ? UINT32_C(0) : t29)))));
+    const uint32_t t37 = certmath_internal_round(((uint32_t)((t34 << t35) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t36) - t35))) + UINT32_C(119)))) | (x & UINT32_C(0x80000000));
+    const uint32_t t38 = (!t1 && (!(t0 < UINT32_C(0x42d95214)) || (t0 == UINT32_C(1)))) ? UINT32_C(0x80000000) : t37;
+    return (UINT32_C(0x7f800000) < t0) ? UINT32_C(0x7fc00000) : (((t0 == UINT32_C(0)) || (x == UINT32_C(0x7f800000))) ? x : t38);
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_gelu_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_gelu_bits
+#ifndef CERTMATH_INCLUDED_certmath_gelu_bits
+#define CERTMATH_INCLUDED_certmath_gelu_bits
 // x times the probability that a standard normal variable is below x: the exact form, not the tanh one.
 CERTMATH_INTERNAL_FN uint32_t certmath_gelu_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const bool t1 = x < 0x80000000u;
-    const uint32_t t2 = (t0 < 2u) ? 2u : t0;
-    const uint32_t t3 = (t2 < 0x7f7fffffu) ? t2 : 0x7f7fffffu;
-    const bool t4 = t3 < 0x800000u;
-    const uint32_t t5 = certmath_internal_clz((t4 ? (t3 | 1u) : 0x800000u)) - 8u;
-    const bool t6 = t0 < 0x3c800000u;
-    const uint32_t t7 = t6 ? t0 : 0x3c800000u;
-    const bool t8 = t7 < 0x800000u;
-    const uint32_t t9 = certmath_internal_clz((t8 ? (t7 | 1u) : 0x800000u)) - 8u;
-    const uint64_t t10 = (uint64_t)(0u) << 32 | (((t7 << t9) & 0x7fffffu) | 0x800000u);
-    const uint32_t t11 = ((t7 >> 23u) + (t8 ? 1u : 0u)) - t9;
-    const uint64_t t12 = t10 << (((t11 ^ 0x80000000u) < 0x80000056u) ? 0u : (t11 - 86u));
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const bool t1 = x < UINT32_C(0x80000000);
+    const uint32_t t2 = (t0 < UINT32_C(2)) ? UINT32_C(2) : t0;
+    const uint32_t t3 = (t2 < UINT32_C(0x7f7fffff)) ? t2 : UINT32_C(0x7f7fffff);
+    const bool t4 = t3 < UINT32_C(0x800000);
+    const uint32_t t5 = (uint32_t)((certmath_internal_uint)(certmath_internal_clz((t4 ? (t3 | UINT32_C(1)) : UINT32_C(0x800000)))) - UINT32_C(8));
+    const bool t6 = t0 < UINT32_C(0x3c800000);
+    const uint32_t t7 = t6 ? t0 : UINT32_C(0x3c800000);
+    const bool t8 = t7 < UINT32_C(0x800000);
+    const uint32_t t9 = (uint32_t)((certmath_internal_uint)(certmath_internal_clz((t8 ? (t7 | UINT32_C(1)) : UINT32_C(0x800000)))) - UINT32_C(8));
+    const uint64_t t10 = (uint64_t)(UINT32_C(0)) << 32 | ((((uint32_t)((certmath_internal_uint)(t7) << t9)) & UINT32_C(0x7fffff)) | UINT32_C(0x800000));
+    const uint32_t t11 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t7 >> UINT32_C(23))) + (t8 ? UINT32_C(1) : UINT32_C(0))))) - t9);
+    const uint64_t t12 = t10 << (((t11 ^ UINT32_C(0x80000000)) < UINT32_C(0x80000056)) ? UINT32_C(0) : ((uint32_t)((certmath_internal_uint)(t11) - UINT32_C(86))));
     const uint64_t t13 = certmath_internal_mulhi(t12, t12);
     const uint32_t t14 = (uint32_t)(t13 >> 32);
-    const uint64_t t15 = certmath_internal_mulhi32(t13, (0xa368214cu - (uint32_t)(((uint64_t)(t14) * (0x137403f7u - (uint32_t)(((uint64_t)(t14) * 0x1e42b0du) >> 32))) >> 32)));
-    const uint32_t t16 = 0u - (t11 - 126u);
-    const uint64_t t17 = certmath_internal_mulhi((t10 << 40u), (0x33108a67a86ca11aull - certmath_internal_mulhi(t13, (0x882c1bbf167702full - (t15 >> 7u))))) >> ((t16 < 63u) ? t16 : 63u);
-    const uint32_t t18 = t6 ? 0x3c800000u : t0;
-    const uint32_t t19 = (t18 < 0x4165b274u) ? t18 : 0x4165b274u;
-    const uint32_t t20 = (t19 & 0x7fffffu) | 0x800000u;
+    const uint64_t t15 = certmath_internal_mulhi32(t13, ((uint32_t)((certmath_internal_uint)(UINT32_C(0xa368214c)) - (uint32_t)(((uint64_t)(t14) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x137403f7)) - (uint32_t)(((uint64_t)(t14) * UINT32_C(0x1e42b0d)) >> 32)))) >> 32))));
+    const uint32_t t16 = (uint32_t)((certmath_internal_uint)(UINT32_C(0)) - ((uint32_t)((certmath_internal_uint)(t11) - UINT32_C(126))));
+    const uint64_t t17 = certmath_internal_mulhi((t10 << UINT32_C(40)), (0x33108a67a86ca11aull - certmath_internal_mulhi(t13, (0x882c1bbf167702full - (t15 >> UINT32_C(7)))))) >> ((t16 < UINT32_C(63)) ? t16 : UINT32_C(63));
+    const uint32_t t18 = t6 ? UINT32_C(0x3c800000) : t0;
+    const uint32_t t19 = (t18 < UINT32_C(0x4165b274)) ? t18 : UINT32_C(0x4165b274);
+    const uint32_t t20 = (t19 & UINT32_C(0x7fffff)) | UINT32_C(0x800000);
     const uint64_t t21 = (uint64_t)(t20) * t20;
-    const uint32_t t22 = (uint32_t)((t21 >> 24u));
-    const uint64_t t23 = ((uint64_t)(t22) * 0xae0bf85du) + ((uint64_t)(0u) << 32 | (uint32_t)(((uint64_t)(t22) * 0xdf43ff68u) >> 32));
-    const uint64_t t24 = ((uint64_t)(t22) * 0x5c551d94u) + ((uint64_t)(0u) << 32 | (uint32_t)(t23 >> 32));
-    const uint32_t t25 = t19 >> 23u;
-    const uint32_t t26 = t25 << 1u;
-    const uint32_t t27 = 149u - (t26 - 126u);
-    const uint64_t t28 = (uint64_t)(0u) << 32 | (uint32_t)(t24 >> 32);
-    const uint64_t t29 = (((uint64_t)((uint32_t)(t24)) << 32 | (uint32_t)(t23)) >> t27) | (t28 << (64u - t27));
-    const uint32_t t30 = (uint32_t)(t21) & 0xffffffu;
-    const uint64_t t31 = ((uint64_t)(t30) * 0xae0bf85du) + ((uint64_t)(0u) << 32 | (uint32_t)(((uint64_t)(t30) * 0xdf43ff68u) >> 32));
-    const uint64_t t32 = ((uint64_t)(t30) * 0x5c551d94u) + ((uint64_t)(0u) << 32 | (uint32_t)(t31 >> 32));
-    const uint32_t t33 = 149u - (t26 - 150u);
-    const uint64_t t34 = (uint64_t)(0u) << 32 | (uint32_t)(t32 >> 32);
-    const uint64_t t35 = (((uint64_t)((uint32_t)(t32)) << 32 | (uint32_t)(t31)) >> t33) | (t34 << (64u - t33));
+    const uint32_t t22 = (uint32_t)((t21 >> UINT32_C(24)));
+    const uint64_t t23 = ((uint64_t)(t22) * UINT32_C(0xae0bf85d)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(((uint64_t)(t22) * UINT32_C(0xdf43ff68)) >> 32));
+    const uint64_t t24 = ((uint64_t)(t22) * UINT32_C(0x5c551d94)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t23 >> 32));
+    const uint32_t t25 = t19 >> UINT32_C(23);
+    const uint32_t t26 = (uint32_t)((certmath_internal_uint)(t25) << UINT32_C(1));
+    const uint32_t t27 = (uint32_t)((certmath_internal_uint)(UINT32_C(149)) - ((uint32_t)((certmath_internal_uint)(t26) - UINT32_C(126))));
+    const uint64_t t28 = (uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t24 >> 32);
+    const uint64_t t29 = (((uint64_t)((uint32_t)(t24)) << 32 | (uint32_t)(t23)) >> t27) | (t28 << ((uint32_t)((certmath_internal_uint)(UINT32_C(64)) - t27)));
+    const uint32_t t30 = (uint32_t)(t21) & UINT32_C(0xffffff);
+    const uint64_t t31 = ((uint64_t)(t30) * UINT32_C(0xae0bf85d)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(((uint64_t)(t30) * UINT32_C(0xdf43ff68)) >> 32));
+    const uint64_t t32 = ((uint64_t)(t30) * UINT32_C(0x5c551d94)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t31 >> 32));
+    const uint32_t t33 = (uint32_t)((certmath_internal_uint)(UINT32_C(149)) - ((uint32_t)((certmath_internal_uint)(t26) - UINT32_C(150))));
+    const uint64_t t34 = (uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t32 >> 32);
+    const uint64_t t35 = (((uint64_t)((uint32_t)(t32)) << 32 | (uint32_t)(t31)) >> t33) | (t34 << ((uint32_t)((certmath_internal_uint)(UINT32_C(64)) - t33)));
     const uint64_t t36 = t29 + t35;
-    const uint64_t t37 = certmath_internal_mulhi(certmath_internal_pow2((0ull - t36)), certmath_internal_scaled_erfc((((uint64_t)(0u) << 32 | t20) << (t25 - 92u)), 0x1cfdcaf353049e19ull));
-    const uint32_t t38 = ((uint32_t)((t28 >> t27)) + (uint32_t)((t34 >> t33))) + ((t36 < t29) ? 1u : 0u);
-    const uint32_t t39 = (0u - t38) - (!(t36 == 0ull) ? 1u : 0u);
-    const uint32_t t40 = 0u - t39;
-    const uint64_t t41 = t6 ? (t1 ? (0x4000000000000000ull + t17) : (0x4000000000000000ull + ~t17)) : (t1 ? (0x8000000000000000ull - (t37 >> ((t40 < 63u) ? t40 : 63u))) : t37);
-    const uint64_t t42 = certmath_internal_mulhi((((uint64_t)(0u) << 32 | (((t3 << t5) & 0x7fffffu) | 0x800000u)) << 40u), t41);
+    const uint64_t t37 = certmath_internal_mulhi(certmath_internal_pow2((0ull - t36)), certmath_internal_scaled_erfc((((uint64_t)(UINT32_C(0)) << 32 | t20) << ((uint32_t)((certmath_internal_uint)(t25) - UINT32_C(92)))), 0x1cfdcaf353049e19ull));
+    const uint32_t t38 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((uint32_t)((t28 >> t27))) + (uint32_t)((t34 >> t33))))) + ((t36 < t29) ? UINT32_C(1) : UINT32_C(0)));
+    const uint32_t t39 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t38))) - (!(t36 == 0ull) ? UINT32_C(1) : UINT32_C(0)));
+    const uint32_t t40 = (uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t39);
+    const uint64_t t41 = t6 ? (t1 ? (0x4000000000000000ull + t17) : (0x4000000000000000ull + ~t17)) : (t1 ? (0x8000000000000000ull - (t37 >> ((t40 < UINT32_C(63)) ? t40 : UINT32_C(63)))) : t37);
+    const uint64_t t42 = certmath_internal_mulhi((((uint64_t)(UINT32_C(0)) << 32 | ((((uint32_t)((certmath_internal_uint)(t3) << t5)) & UINT32_C(0x7fffff)) | UINT32_C(0x800000))) << UINT32_C(40)), t41);
     const uint32_t t43 = certmath_internal_clz64(t42);
-    const uint32_t t44 = ((((t3 >> 23u) + (t4 ? 1u : 0u)) - t5) - 126u) + (t6 ? 0u : (t1 ? 0u : t39));
-    const uint32_t t45 = certmath_internal_round(((uint32_t)((t42 << t43) >> 32) >> 1u), true, ((t44 - t43) + 119u)) | (x & 0x80000000u);
-    const uint32_t t46 = (!t1 && (!(t0 < 0x4165b275u) || (t0 == 1u))) ? 0x80000000u : t45;
-    return (0x7f800000u < t0) ? 0x7fc00000u : (((t0 == 0u) || (x == 0x7f800000u)) ? x : t46);
+    const uint32_t t44 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t3 >> UINT32_C(23))) + (t4 ? UINT32_C(1) : UINT32_C(0))))) - t5))) - UINT32_C(126)))) + (t6 ? UINT32_C(0) : (t1 ? UINT32_C(0) : t39)));
+    const uint32_t t45 = certmath_internal_round(((uint32_t)((t42 << t43) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t44) - t43))) + UINT32_C(119)))) | (x & UINT32_C(0x80000000));
+    const uint32_t t46 = (!t1 && (!(t0 < UINT32_C(0x4165b275)) || (t0 == UINT32_C(1)))) ? UINT32_C(0x80000000) : t45;
+    return (UINT32_C(0x7f800000) < t0) ? UINT32_C(0x7fc00000) : (((t0 == UINT32_C(0)) || (x == UINT32_C(0x7f800000))) ? x : t46);
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_softplus_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_softplus_bits
+#ifndef CERTMATH_INCLUDED_certmath_softplus_bits
+#define CERTMATH_INCLUDED_certmath_softplus_bits
 // ln(1 + e^x).
 CERTMATH_INTERNAL_FN uint32_t certmath_softplus_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const bool t1 = x < 0x80000000u;
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const bool t1 = x < UINT32_C(0x80000000);
     const bool t2 = !t1;
-    const uint32_t t3 = (t0 < 0x30800000u) ? 0x30800000u : t0;
-    const uint32_t t4 = (t3 < 0x42cff1b4u) ? t3 : 0x42cff1b4u;
-    const uint32_t t5 = (t4 & 0x7fffffu) | 0x800000u;
-    const uint64_t t6 = ((uint64_t)(t5) * 0x5c17f0bbu) + ((uint64_t)(0u) << 32 | (uint32_t)(((uint64_t)(t5) * 0xbe87fed0u) >> 32));
-    const uint64_t t7 = ((uint64_t)(t5) * 0xb8aa3b29u) + ((uint64_t)(0u) << 32 | (uint32_t)(t6 >> 32));
-    const uint32_t t8 = 149u - (t4 >> 23u);
-    const uint64_t t9 = (uint64_t)(0u) << 32 | (uint32_t)(t7 >> 32);
-    const uint64_t t10 = (((uint64_t)((uint32_t)(t7)) << 32 | (uint32_t)(t6)) >> t8) | (t9 << (64u - t8));
+    const uint32_t t3 = (t0 < UINT32_C(0x30800000)) ? UINT32_C(0x30800000) : t0;
+    const uint32_t t4 = (t3 < UINT32_C(0x42cff1b4)) ? t3 : UINT32_C(0x42cff1b4);
+    const uint32_t t5 = (t4 & UINT32_C(0x7fffff)) | UINT32_C(0x800000);
+    const uint64_t t6 = ((uint64_t)(t5) * UINT32_C(0x5c17f0bb)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(((uint64_t)(t5) * UINT32_C(0xbe87fed0)) >> 32));
+    const uint64_t t7 = ((uint64_t)(t5) * UINT32_C(0xb8aa3b29)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t6 >> 32));
+    const uint32_t t8 = (uint32_t)((certmath_internal_uint)(UINT32_C(149)) - (t4 >> UINT32_C(23)));
+    const uint64_t t9 = (uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t7 >> 32);
+    const uint64_t t10 = (((uint64_t)((uint32_t)(t7)) << 32 | (uint32_t)(t6)) >> t8) | (t9 << ((uint32_t)((certmath_internal_uint)(UINT32_C(64)) - t8)));
     const uint64_t t11 = certmath_internal_pow2((0ull - t10));
     const uint32_t t12 = (uint32_t)((t9 >> t8));
-    const uint32_t t13 = (0u - t12) - (!(t10 == 0ull) ? 1u : 0u);
-    const uint32_t t14 = 0u - t13;
-    const uint64_t t15 = t11 >> ((t14 < 63u) ? t14 : 63u);
-    const bool t16 = t2 && ((uint32_t)(t15 >> 32) < 0x2000000u);
-    const uint64_t t17 = t15 << 1u;
+    const uint32_t t13 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t12))) - (!(t10 == 0ull) ? UINT32_C(1) : UINT32_C(0)));
+    const uint32_t t14 = (uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t13);
+    const uint64_t t15 = t11 >> ((t14 < UINT32_C(63)) ? t14 : UINT32_C(63));
+    const bool t16 = t2 && ((uint32_t)(t15 >> 32) < UINT32_C(0x2000000));
+    const uint64_t t17 = t15 << UINT32_C(1);
     const uint64_t t18 = certmath_internal_mulhi(t17, t17);
     const uint32_t t19 = (uint32_t)(t18 >> 32);
-    const uint64_t t20 = certmath_internal_mulhi32(t18, (0x92492492u + (uint32_t)(((uint64_t)(t19) * (0x71c71c72u + (uint32_t)(((uint64_t)(t19) * 0x5d1745d1u) >> 32))) >> 32)));
-    const uint64_t t21 = certmath_internal_mulhi32(t18, (0x80000000u + (uint32_t)(((uint64_t)(t19) * (0x66666666u + (uint32_t)(((uint64_t)(t19) * 0x55555555u) >> 32))) >> 32)));
-    const uint64_t t22 = certmath_internal_mulhi(t17, (0x4000000000000000ull + certmath_internal_mulhi(t18, (0x2000000000000000ull + certmath_internal_mulhi(t18, (0x1555555555555555ull + (t21 >> 3u)))))));
-    const uint64_t t23 = (0x8000000000000000ull + certmath_internal_mulhi(t18, (0x2aaaaaaaaaaaaaabull + certmath_internal_mulhi(t18, (0x199999999999999aull + (t20 >> 3u)))))) - t22;
+    const uint64_t t20 = certmath_internal_mulhi32(t18, ((uint32_t)((certmath_internal_uint)(UINT32_C(0x92492492)) + (uint32_t)(((uint64_t)(t19) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x71c71c72)) + (uint32_t)(((uint64_t)(t19) * UINT32_C(0x5d1745d1)) >> 32)))) >> 32))));
+    const uint64_t t21 = certmath_internal_mulhi32(t18, ((uint32_t)((certmath_internal_uint)(UINT32_C(0x80000000)) + (uint32_t)(((uint64_t)(t19) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x66666666)) + (uint32_t)(((uint64_t)(t19) * UINT32_C(0x55555555)) >> 32)))) >> 32))));
+    const uint64_t t22 = certmath_internal_mulhi(t17, (0x4000000000000000ull + certmath_internal_mulhi(t18, (0x2000000000000000ull + certmath_internal_mulhi(t18, (0x1555555555555555ull + (t21 >> UINT32_C(3))))))));
+    const uint64_t t23 = (0x8000000000000000ull + certmath_internal_mulhi(t18, (0x2aaaaaaaaaaaaaabull + certmath_internal_mulhi(t18, (0x199999999999999aull + (t20 >> UINT32_C(3))))))) - t22;
     const uint64_t t24 = certmath_internal_log2_fraction((0x8000000000000000ull + t15));
     const uint64_t t25 = t10 + t24;
-    const uint32_t t26 = t1 ? (t12 + ((t25 < t24) ? 1u : 0u)) : 0u;
-    const bool t27 = !(t26 == 0u);
+    const uint32_t t26 = t1 ? ((uint32_t)((certmath_internal_uint)(t12) + ((t25 < t24) ? UINT32_C(1) : UINT32_C(0)))) : UINT32_C(0);
+    const bool t27 = !(t26 == UINT32_C(0));
     const uint64_t t28 = t1 ? t25 : t24;
-    const uint32_t t29 = certmath_internal_clz((t26 | 1u));
-    const uint32_t t30 = 31u - t29;
-    const uint64_t t31 = (((uint64_t)(t26) << 32 | (uint32_t)(t28 >> 32)) << t29) | ((uint64_t)(0u) << 32 | (((uint32_t)(t28) >> 1u) >> t30));
+    const uint32_t t29 = certmath_internal_clz((t26 | UINT32_C(1)));
+    const uint32_t t30 = (uint32_t)((certmath_internal_uint)(UINT32_C(31)) - t29);
+    const uint64_t t31 = (((uint64_t)(t26) << 32 | (uint32_t)(t28 >> 32)) << t29) | ((uint64_t)(UINT32_C(0)) << 32 | (((uint32_t)(t28) >> UINT32_C(1)) >> t30));
     const uint64_t t32 = t16 ? certmath_internal_mulhi(t11, t23) : certmath_internal_mulhi((t27 ? t31 : t28), 0xb17217f7d1cf79acull);
     const uint32_t t33 = certmath_internal_clz64(t32);
-    const uint32_t t34 = certmath_internal_round(((uint32_t)((t32 << t33) >> 32) >> 1u), true, (((t16 ? (t13 + 1u) : (t27 ? t30 : 0xffffffffu)) - t33) + 119u));
-    const uint32_t t35 = (t1 && !(t0 < 0x41800000u)) ? x : ((t2 && !(t0 < 0x42cff1b5u)) ? 0u : t34);
-    return (0x7f800000u < t0) ? 0x7fc00000u : t35;
+    const uint32_t t34 = certmath_internal_round(((uint32_t)((t32 << t33) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t16 ? ((uint32_t)((certmath_internal_uint)(t13) + UINT32_C(1))) : (t27 ? t30 : UINT32_C(0xffffffff)))) - t33))) + UINT32_C(119))));
+    const uint32_t t35 = (t1 && !(t0 < UINT32_C(0x41800000))) ? x : ((t2 && !(t0 < UINT32_C(0x42cff1b5))) ? UINT32_C(0) : t34);
+    return (UINT32_C(0x7f800000) < t0) ? UINT32_C(0x7fc00000) : t35;
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_lgamma_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_lgamma_bits
+#ifndef CERTMATH_INCLUDED_certmath_lgamma_bits
+#define CERTMATH_INCLUDED_certmath_lgamma_bits
 // ln |gamma(x)|, for every x; infinity at 0, -1, -2, ...
 CERTMATH_INTERNAL_FN uint32_t certmath_lgamma_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const bool t1 = x < 0x80000000u;
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const bool t1 = x < UINT32_C(0x80000000);
     const bool t2 = !t1;
-    const bool t3 = t0 < 0x2f800000u;
-    const uint32_t t4 = t3 ? 0x2f800000u : t0;
-    const uint32_t t5 = (t4 < 0x4affffffu) ? t4 : 0x4affffffu;
-    const uint64_t t6 = ((uint64_t)(0u) << 32 | ((t5 & 0x7fffffu) | 0x800000u)) << ((t5 >> 23u) - 87u);
+    const bool t3 = t0 < UINT32_C(0x2f800000);
+    const uint32_t t4 = t3 ? UINT32_C(0x2f800000) : t0;
+    const uint32_t t5 = (t4 < UINT32_C(0x4affffff)) ? t4 : UINT32_C(0x4affffff);
+    const uint64_t t6 = ((uint64_t)(UINT32_C(0)) << 32 | ((t5 & UINT32_C(0x7fffff)) | UINT32_C(0x800000))) << ((uint32_t)((certmath_internal_uint)((t5 >> UINT32_C(23))) - UINT32_C(87)));
     const uint32_t t7 = (uint32_t)(t6);
     const uint32_t t8 = (uint32_t)(t6 >> 32);
-    const bool t9 = !((t8 & 0x20000000u) == 0u);
-    const uint32_t t10 = t9 ? 0xffffffffu : 0u;
-    const uint64_t t11 = (uint64_t)((((t8 << 2u) | (t7 >> 30u)) ^ t10)) << 32 | ((t7 << 2u) ^ t10);
+    const bool t9 = !((t8 & UINT32_C(0x20000000)) == UINT32_C(0));
+    const uint32_t t10 = t9 ? UINT32_C(0xffffffff) : UINT32_C(0);
+    const uint64_t t11 = (uint64_t)(((((uint32_t)((certmath_internal_uint)(t8) << UINT32_C(2))) | (t7 >> UINT32_C(30))) ^ t10)) << 32 | (((uint32_t)((certmath_internal_uint)(t7) << UINT32_C(2))) ^ t10);
     const bool t12 = t11 == 0ull;
-    const bool t13 = (((t8 >> 30u) + (t9 ? 1u : 0u)) & 1u) == 0u;
-    const bool t14 = ((t0 == 0u) || (t0 == 0x7f800000u)) || (t2 && ((t12 && t13) || !(t0 < 0x4b000000u)));
-    const bool t15 = t0 < 0x800000u;
-    const uint32_t t16 = certmath_internal_clz((t15 ? (t0 | 1u) : 0x800000u)) - 8u;
-    const uint32_t t17 = ((t0 >> 23u) + (t15 ? 1u : 0u)) - t16;
-    const uint32_t t18 = t17 - 127u;
-    const bool t19 = (t17 ^ 0x80000000u) < 0x8000007fu;
-    const uint32_t t20 = t19 ? 0u : t18;
-    const uint64_t t21 = (uint64_t)(0u) << 32 | (((t0 << t16) & 0x7fffffu) | 0x800000u);
-    const uint32_t t22 = t19 ? (127u - t17) : 0u;
-    const uint64_t t23 = ((t21 << 39u) >> ((t22 < 63u) ? t22 : 63u)) + (0x4000000000000000ull >> ((t20 < 63u) ? t20 : 63u));
+    const bool t13 = (((uint32_t)((certmath_internal_uint)((t8 >> UINT32_C(30))) + (t9 ? UINT32_C(1) : UINT32_C(0)))) & UINT32_C(1)) == UINT32_C(0);
+    const bool t14 = ((t0 == UINT32_C(0)) || (t0 == UINT32_C(0x7f800000))) || (t2 && ((t12 && t13) || !(t0 < UINT32_C(0x4b000000))));
+    const bool t15 = t0 < UINT32_C(0x800000);
+    const uint32_t t16 = (uint32_t)((certmath_internal_uint)(certmath_internal_clz((t15 ? (t0 | UINT32_C(1)) : UINT32_C(0x800000)))) - UINT32_C(8));
+    const uint32_t t17 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t0 >> UINT32_C(23))) + (t15 ? UINT32_C(1) : UINT32_C(0))))) - t16);
+    const uint32_t t18 = (uint32_t)((certmath_internal_uint)(t17) - UINT32_C(127));
+    const bool t19 = (t17 ^ UINT32_C(0x80000000)) < UINT32_C(0x8000007f);
+    const uint32_t t20 = t19 ? UINT32_C(0) : t18;
+    const uint64_t t21 = (uint64_t)(UINT32_C(0)) << 32 | ((((uint32_t)((certmath_internal_uint)(t0) << t16)) & UINT32_C(0x7fffff)) | UINT32_C(0x800000));
+    const uint32_t t22 = t19 ? ((uint32_t)((certmath_internal_uint)(UINT32_C(127)) - t17)) : UINT32_C(0);
+    const uint64_t t23 = ((t21 << UINT32_C(39)) >> ((t22 < UINT32_C(63)) ? t22 : UINT32_C(63))) + (0x4000000000000000ull >> ((t20 < UINT32_C(63)) ? t20 : UINT32_C(63)));
     const uint32_t t24 = certmath_internal_clz64(t23);
-    const uint32_t t25 = t1 ? t18 : ((t20 + 1u) - t24);
-    const bool t26 = (t25 ^ 0x80000000u) < 0x80000003u;
+    const uint32_t t25 = t1 ? t18 : ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t20) + UINT32_C(1)))) - t24));
+    const bool t26 = (t25 ^ UINT32_C(0x80000000)) < UINT32_C(0x80000003);
     const bool t27 = t26 || t2;
-    const uint32_t t28 = t26 ? 3u : t25;
-    const uint32_t t29 = t28 - 1u;
-    const uint64_t t30 = t21 << 40u;
+    const uint32_t t28 = t26 ? UINT32_C(3) : t25;
+    const uint32_t t29 = (uint32_t)((certmath_internal_uint)(t28) - UINT32_C(1));
+    const uint64_t t30 = t21 << UINT32_C(40);
     const uint64_t t31 = t1 ? t30 : (t23 << t24);
-    const uint32_t t32 = 3u - t25;
-    const uint64_t t33 = t26 ? (t31 >> ((t32 < 63u) ? t32 : 63u)) : 0x8000000000000000ull;
+    const uint32_t t32 = (uint32_t)((certmath_internal_uint)(UINT32_C(3)) - t25);
+    const uint64_t t33 = t26 ? (t31 >> ((t32 < UINT32_C(63)) ? t32 : UINT32_C(63))) : 0x8000000000000000ull;
     const uint64_t t34 = t26 ? (t33 + 0x8000000000000000ull) : t31;
     const uint64_t t35 = certmath_internal_log2_fraction(t34);
-    const uint32_t t36 = t29 - ((t35 < 0x71547652b82fe177ull) ? 1u : 0u);
-    const bool t37 = !(t36 == 0u);
-    const uint32_t t38 = certmath_internal_clz((t36 | 1u));
-    const uint32_t t39 = 31u - t38;
-    const uint32_t t40 = (t28 + (t37 ? t39 : 0xffffffffu)) + 1u;
-    const uint32_t t41 = t40 + 1u;
-    const bool t42 = (t41 ^ 0x80000000u) < 0x80000000u;
+    const uint32_t t36 = (uint32_t)((certmath_internal_uint)(t29) - ((t35 < 0x71547652b82fe177ull) ? UINT32_C(1) : UINT32_C(0)));
+    const bool t37 = !(t36 == UINT32_C(0));
+    const uint32_t t38 = certmath_internal_clz((t36 | UINT32_C(1)));
+    const uint32_t t39 = (uint32_t)((certmath_internal_uint)(UINT32_C(31)) - t38);
+    const uint32_t t40 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t28) + (t37 ? t39 : UINT32_C(0xffffffff))))) + UINT32_C(1));
+    const uint32_t t41 = (uint32_t)((certmath_internal_uint)(t40) + UINT32_C(1));
+    const bool t42 = (t41 ^ UINT32_C(0x80000000)) < UINT32_C(0x80000000);
     const uint64_t t43 = t35 - 0x71547652b82fe177ull;
-    const uint64_t t44 = (((uint64_t)(t36) << 32 | (uint32_t)(t43 >> 32)) << t38) | ((uint64_t)(0u) << 32 | (((uint32_t)(t43) >> 1u) >> t39));
+    const uint64_t t44 = (((uint64_t)(t36) << 32 | (uint32_t)(t43 >> 32)) << t38) | ((uint64_t)(UINT32_C(0)) << 32 | (((uint32_t)(t43) >> UINT32_C(1)) >> t39));
     const uint64_t t45 = certmath_internal_mulhi(t34, (t37 ? t44 : t43));
-    const uint32_t t46 = (t42 ? 0u : t41) & 63u;
-    const uint64_t t47 = certmath_internal_divide(0x4000000000000000ull, t34) >> ((t29 < 63u) ? t29 : 63u);
-    const uint64_t t48 = t47 << 2u;
+    const uint32_t t46 = (t42 ? UINT32_C(0) : t41) & UINT32_C(63);
+    const uint64_t t47 = certmath_internal_divide(0x4000000000000000ull, t34) >> ((t29 < UINT32_C(63)) ? t29 : UINT32_C(63));
+    const uint64_t t48 = t47 << UINT32_C(2);
     const uint64_t t49 = certmath_internal_mulhi(t48, t48);
     const uint32_t t50 = (uint32_t)(t49 >> 32);
-    const uint64_t t51 = (uint64_t)(t50) * (0x4d585u - (uint32_t)(((uint64_t)(t50) * (0x38923u - (uint32_t)(((uint64_t)(t50) * 0x316ffu) >> 32))) >> 32));
-    const uint32_t t52 = (uint32_t)(((uint64_t)(t50) * (0x109646u - (uint32_t)(((uint64_t)(t50) * (0x80911u - (uint32_t)(t51 >> 32))) >> 32))) >> 32);
-    const uint32_t t53 = 0x2d53267u - (uint32_t)(((uint64_t)(t50) * (0x97851du - (uint32_t)(((uint64_t)(t50) * (0x2ba7e0u - t52)) >> 32))) >> 32);
-    const uint64_t t54 = (uint64_t)(t50) * (0xe11d89f3u - (uint32_t)(((uint64_t)(t50) * (0x13e58515u - (uint32_t)(((uint64_t)(t50) * t53) >> 32))) >> 32));
-    const uint64_t t55 = certmath_internal_mulhi(t47, (0x1ec709dc3a03fd75ull - certmath_internal_mulhi(t49, (0x106a2764633554ull - certmath_internal_mulhi(t49, (0x4b09d8a657cfull - (t54 >> 22u)))))));
+    const uint64_t t51 = (uint64_t)(t50) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x4d585)) - (uint32_t)(((uint64_t)(t50) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x38923)) - (uint32_t)(((uint64_t)(t50) * UINT32_C(0x316ff)) >> 32)))) >> 32)));
+    const uint32_t t52 = (uint32_t)(((uint64_t)(t50) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x109646)) - (uint32_t)(((uint64_t)(t50) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x80911)) - (uint32_t)(t51 >> 32)))) >> 32)))) >> 32);
+    const uint32_t t53 = (uint32_t)((certmath_internal_uint)(UINT32_C(0x2d53267)) - (uint32_t)(((uint64_t)(t50) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x97851d)) - (uint32_t)(((uint64_t)(t50) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x2ba7e0)) - t52))) >> 32)))) >> 32));
+    const uint64_t t54 = (uint64_t)(t50) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0xe11d89f3)) - (uint32_t)(((uint64_t)(t50) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x13e58515)) - (uint32_t)(((uint64_t)(t50) * t53) >> 32)))) >> 32)));
+    const uint64_t t55 = certmath_internal_mulhi(t47, (0x1ec709dc3a03fd75ull - certmath_internal_mulhi(t49, (0x106a2764633554ull - certmath_internal_mulhi(t49, (0x4b09d8a657cfull - (t54 >> UINT32_C(22))))))));
     const uint64_t t56 = 0x536439a4c6efbad8ull + t55;
-    const uint64_t t57 = (t35 >> 1u) | (((uint64_t)(0u) << 32 | (t28 & 1u)) << 63u);
-    const uint32_t t58 = ((t28 >> 1u) - (1u + ((t56 < 0x536439a4c6efbad8ull) ? 1u : 0u))) - ((t57 < t56) ? 1u : 0u);
-    const uint32_t t59 = t42 ? (0u - t41) : 0u;
-    const uint64_t t60 = t42 ? (t45 >> ((t59 < 63u) ? t59 : 63u)) : (t45 << t46);
+    const uint64_t t57 = (t35 >> UINT32_C(1)) | (((uint64_t)(UINT32_C(0)) << 32 | (t28 & UINT32_C(1))) << UINT32_C(63));
+    const uint32_t t58 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t28 >> UINT32_C(1))) - ((uint32_t)((certmath_internal_uint)(UINT32_C(1)) + ((t56 < 0x536439a4c6efbad8ull) ? UINT32_C(1) : UINT32_C(0))))))) - ((t57 < t56) ? UINT32_C(1) : UINT32_C(0)));
+    const uint32_t t59 = t42 ? ((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t41)) : UINT32_C(0);
+    const uint64_t t60 = t42 ? (t45 >> ((t59 < UINT32_C(63)) ? t59 : UINT32_C(63))) : (t45 << t46);
     const uint64_t t61 = t57 - t56;
-    const uint32_t t62 = ((t42 ? 0u : (uint32_t)(((t45 >> 1u) >> (63u - t46)))) - t58) - ((t60 < t61) ? 1u : 0u);
+    const uint32_t t62 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t42 ? UINT32_C(0) : (uint32_t)(((t45 >> UINT32_C(1)) >> ((uint32_t)((certmath_internal_uint)(UINT32_C(63)) - t46)))))) - t58))) - ((t60 < t61) ? UINT32_C(1) : UINT32_C(0)));
     const uint64_t t63 = t33 + 0x7000000000000000ull;
     const uint64_t t64 = certmath_internal_mulhi(t33, t63);
     const uint64_t t65 = t64 + 0xc00000000000000ull;
@@ -1595,82 +1619,82 @@ CERTMATH_INTERNAL_FN uint32_t certmath_lgamma_bits(uint32_t x) {
     const uint32_t t70 = certmath_internal_clz64(t69);
     const uint64_t t71 = certmath_internal_mulhi((t67 << t68), (t69 << t70));
     const uint32_t t72 = certmath_internal_clz64(t71);
-    const uint32_t t73 = ((((t25 + 28u) - (t68 + t70)) - t72) - t66) - (t66 << 1u);
+    const uint32_t t73 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t25) + UINT32_C(28)))) - ((uint32_t)((certmath_internal_uint)(t68) + t70))))) - t72))) - t66))) - ((uint32_t)((certmath_internal_uint)(t66) << UINT32_C(1))));
     const bool t74 = !t13;
     const uint64_t t75 = t12 ? 1ull : t11;
     const uint32_t t76 = certmath_internal_clz64((t75 | 1ull));
     const uint64_t t77 = certmath_internal_mulhi(t75, t75);
     const uint32_t t78 = (uint32_t)(t77 >> 32);
-    const uint32_t t79 = (uint32_t)(((uint64_t)(t78) * ((t74 ? 0x90631u : 0xd576u) - (uint32_t)(((uint64_t)(t78) * (t74 ? 0x12a1u : 394u)) >> 32))) >> 32);
-    const uint64_t t80 = (uint64_t)(t78) * ((t74 ? 0xfce9c51cu : 0x1e8f434du) - (uint32_t)(((uint64_t)(t78) * ((t74 ? 0x36dc49fu : 0x5beb6eu) - t79)) >> 32));
-    const uint64_t t81 = certmath_internal_mulhi(t77, ((t74 ? 0x1e1f506891babbull : 0x541e0d21fb9e0ull) - certmath_internal_mulhi(t77, ((t74 ? 0xd368f9510254ull : 0x1e3074fde887ull) - (t80 >> 22u)))));
+    const uint32_t t79 = (uint32_t)(((uint64_t)(t78) * ((uint32_t)((certmath_internal_uint)((t74 ? UINT32_C(0x90631) : UINT32_C(0xd576))) - (uint32_t)(((uint64_t)(t78) * (t74 ? UINT32_C(0x12a1) : UINT32_C(394))) >> 32)))) >> 32);
+    const uint64_t t80 = (uint64_t)(t78) * ((uint32_t)((certmath_internal_uint)((t74 ? UINT32_C(0xfce9c51c) : UINT32_C(0x1e8f434d))) - (uint32_t)(((uint64_t)(t78) * ((uint32_t)((certmath_internal_uint)((t74 ? UINT32_C(0x36dc49f) : UINT32_C(0x5beb6e))) - t79))) >> 32)));
+    const uint64_t t81 = certmath_internal_mulhi(t77, ((t74 ? 0x1e1f506891babbull : 0x541e0d21fb9e0ull) - certmath_internal_mulhi(t77, ((t74 ? 0xd368f9510254ull : 0x1e3074fde887ull) - (t80 >> UINT32_C(22))))));
     const uint64_t t82 = (t74 ? 0x9de9e64df22ef2d2ull : 0x52aef39896f94afbull) - certmath_internal_mulhi(t77, ((t74 ? 0x20783e1036b58767ull : 0xa335e33bad570e9ull) - certmath_internal_mulhi(t77, ((t74 ? 0x2aba78fc797ff40ull : 0x9969667315ec2eull) - t81))));
     const uint64_t t83 = (t74 ? 0x8000000000000000ull : 0xc90fdaa22168c235ull) - certmath_internal_mulhi(t77, t82);
-    const uint64_t t84 = (t75 << t76) | ((uint64_t)(0u) << 32 | (uint32_t)((((uint64_t)(0u) << 32 | (0u ^ t10)) << t76) >> 32));
+    const uint64_t t84 = (t75 << t76) | ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)((((uint64_t)(UINT32_C(0)) << 32 | (UINT32_C(0) ^ t10)) << t76) >> 32));
     const uint64_t t85 = t74 ? t83 : certmath_internal_mulhi((t3 ? t30 : t84), t83);
     const uint32_t t86 = certmath_internal_clz64(t85);
     const uint64_t t87 = certmath_internal_log2_fraction((t85 << t86));
-    const uint32_t t88 = (1u - ((t74 ? 0u : (0u - (t3 ? (125u - t17) : t76))) - t86)) - ((0xa6c873498ddf75b1ull < t87) ? 1u : 0u);
+    const uint32_t t88 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(1)) - ((uint32_t)((certmath_internal_uint)((t74 ? UINT32_C(0) : ((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - (t3 ? ((uint32_t)((certmath_internal_uint)(UINT32_C(125)) - t17)) : t76))))) - t86))))) - ((0xa6c873498ddf75b1ull < t87) ? UINT32_C(1) : UINT32_C(0)));
     const uint64_t t89 = t26 ? certmath_internal_log2_fraction((t71 << t72)) : 0ull;
     const uint64_t t90 = t89 + (t1 ? 0ull : (0xa6c873498ddf75b1ull - t87));
-    const uint32_t t91 = t62 - (((t26 ? t73 : 0u) + (t1 ? 0u : t88)) + ((t90 < t89) ? 1u : 0u));
+    const uint32_t t91 = (uint32_t)((certmath_internal_uint)(t62) - ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t26 ? t73 : UINT32_C(0))) + (t1 ? UINT32_C(0) : t88)))) + ((t90 < t89) ? UINT32_C(1) : UINT32_C(0)))));
     const uint64_t t92 = t60 - t61;
-    const uint32_t t93 = t91 - ((t92 < t90) ? 1u : 0u);
-    const bool t94 = t93 < 0x80000000u;
+    const uint32_t t93 = (uint32_t)((certmath_internal_uint)(t91) - ((t92 < t90) ? UINT32_C(1) : UINT32_C(0)));
+    const bool t94 = t93 < UINT32_C(0x80000000);
     const bool t95 = !t94;
     const uint64_t t96 = t92 - t90;
-    const uint32_t t97 = t95 ? ((0u - t93) - (!(t96 == 0ull) ? 1u : 0u)) : t93;
-    const bool t98 = !(t97 == 0u);
+    const uint32_t t97 = t95 ? ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t93))) - (!(t96 == 0ull) ? UINT32_C(1) : UINT32_C(0)))) : t93;
+    const bool t98 = !(t97 == UINT32_C(0));
     const uint64_t t99 = (t95 ? (0ull - t96) : t96) | 1ull;
-    const uint32_t t100 = certmath_internal_clz((t97 | 1u));
-    const uint32_t t101 = 31u - t100;
-    const uint64_t t102 = (((uint64_t)(t97) << 32 | (uint32_t)(t99 >> 32)) << t100) | ((uint64_t)(0u) << 32 | (((uint32_t)(t99) >> 1u) >> t101));
-    const uint64_t t103 = (((uint64_t)(0u) << 32 | t58) << 57u) | (t61 >> 7u);
-    const uint32_t t104 = 6u - t40;
-    const uint32_t t105 = t40 - 6u;
-    const uint64_t t106 = (t40 < 6u) ? (t103 << ((t104 < 63u) ? t104 : 63u)) : (t103 >> ((t105 < 63u) ? t105 : 63u));
+    const uint32_t t100 = certmath_internal_clz((t97 | UINT32_C(1)));
+    const uint32_t t101 = (uint32_t)((certmath_internal_uint)(UINT32_C(31)) - t100);
+    const uint64_t t102 = (((uint64_t)(t97) << 32 | (uint32_t)(t99 >> 32)) << t100) | ((uint64_t)(UINT32_C(0)) << 32 | (((uint32_t)(t99) >> UINT32_C(1)) >> t101));
+    const uint64_t t103 = (((uint64_t)(UINT32_C(0)) << 32 | t58) << UINT32_C(57)) | (t61 >> UINT32_C(7));
+    const uint32_t t104 = (uint32_t)((certmath_internal_uint)(UINT32_C(6)) - t40);
+    const uint32_t t105 = (uint32_t)((certmath_internal_uint)(t40) - UINT32_C(6));
+    const uint64_t t106 = (t40 < UINT32_C(6)) ? (t103 << ((t104 < UINT32_C(63)) ? t104 : UINT32_C(63))) : (t103 >> ((t105 < UINT32_C(63)) ? t105 : UINT32_C(63)));
     const uint64_t t107 = certmath_internal_mulhi((t27 ? (t98 ? t102 : t99) : (t45 - t106)), 0xb17217f7d1cf79acull);
     const uint32_t t108 = certmath_internal_clz64(t107);
-    const uint32_t t109 = certmath_internal_round(((uint32_t)((t107 << t108) >> 32) >> 1u), true, (((t27 ? (t98 ? t101 : 0xffffffffu) : t40) - t108) + 119u));
-    const uint32_t t110 = ((x == 0x3f800000u) || (x == 0x40000000u)) ? 0u : (t109 | (((t1 ? (t26 && t95) : t94) ? 1u : 0u) << 31u));
-    return (0x7f800000u < t0) ? 0x7fc00000u : (t14 ? 0x7f800000u : ((t1 && !(t0 < 0x7c44af8eu)) ? 0x7f800000u : t110));
+    const uint32_t t109 = certmath_internal_round(((uint32_t)((t107 << t108) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t27 ? (t98 ? t101 : UINT32_C(0xffffffff)) : t40)) - t108))) + UINT32_C(119))));
+    const uint32_t t110 = ((x == UINT32_C(0x3f800000)) || (x == UINT32_C(0x40000000))) ? UINT32_C(0) : (t109 | ((uint32_t)((certmath_internal_uint)(((t1 ? (t26 && t95) : t94) ? UINT32_C(1) : UINT32_C(0))) << UINT32_C(31))));
+    return (UINT32_C(0x7f800000) < t0) ? UINT32_C(0x7fc00000) : (t14 ? UINT32_C(0x7f800000) : ((t1 && !(t0 < UINT32_C(0x7c44af8e))) ? UINT32_C(0x7f800000) : t110));
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_digamma_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_digamma_bits
+#ifndef CERTMATH_INCLUDED_certmath_digamma_bits
+#define CERTMATH_INCLUDED_certmath_digamma_bits
 // The derivative of ln |gamma(x)|, for every x but -1, -2, ...
 CERTMATH_INTERNAL_FN uint32_t certmath_digamma_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const bool t1 = x < 0x80000000u;
-    const bool t2 = t0 < 0x2f800000u;
-    const uint32_t t3 = t2 ? 0x2f800000u : t0;
-    const uint32_t t4 = (t3 < 0x4affffffu) ? t3 : 0x4affffffu;
-    const uint64_t t5 = ((uint64_t)(0u) << 32 | ((t4 & 0x7fffffu) | 0x800000u)) << ((t4 >> 23u) - 87u);
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const bool t1 = x < UINT32_C(0x80000000);
+    const bool t2 = t0 < UINT32_C(0x2f800000);
+    const uint32_t t3 = t2 ? UINT32_C(0x2f800000) : t0;
+    const uint32_t t4 = (t3 < UINT32_C(0x4affffff)) ? t3 : UINT32_C(0x4affffff);
+    const uint64_t t5 = ((uint64_t)(UINT32_C(0)) << 32 | ((t4 & UINT32_C(0x7fffff)) | UINT32_C(0x800000))) << ((uint32_t)((certmath_internal_uint)((t4 >> UINT32_C(23))) - UINT32_C(87)));
     const uint32_t t6 = (uint32_t)(t5);
     const uint32_t t7 = (uint32_t)(t5 >> 32);
-    const bool t8 = (t7 & 0x20000000u) == 0u;
+    const bool t8 = (t7 & UINT32_C(0x20000000)) == UINT32_C(0);
     const bool t9 = !t8;
-    const uint32_t t10 = t9 ? 0xffffffffu : 0u;
-    const uint64_t t11 = (uint64_t)((((t7 << 2u) | (t6 >> 30u)) ^ t10)) << 32 | ((t6 << 2u) ^ t10);
+    const uint32_t t10 = t9 ? UINT32_C(0xffffffff) : UINT32_C(0);
+    const uint64_t t11 = (uint64_t)(((((uint32_t)((certmath_internal_uint)(t7) << UINT32_C(2))) | (t6 >> UINT32_C(30))) ^ t10)) << 32 | (((uint32_t)((certmath_internal_uint)(t6) << UINT32_C(2))) ^ t10);
     const bool t12 = t11 == 0ull;
-    const bool t13 = (((t7 >> 30u) + (t9 ? 1u : 0u)) & 1u) == 0u;
-    const bool t14 = t0 < 0x800000u;
-    const uint32_t t15 = certmath_internal_clz((t14 ? (t0 | 1u) : 0x800000u)) - 8u;
-    const uint32_t t16 = ((t0 >> 23u) + (t14 ? 1u : 0u)) - t15;
-    const uint32_t t17 = t16 - 127u;
-    const bool t18 = (t16 ^ 0x80000000u) < 0x8000007fu;
-    const uint32_t t19 = t18 ? 0u : t17;
-    const uint64_t t20 = (uint64_t)(0u) << 32 | (((t0 << t15) & 0x7fffffu) | 0x800000u);
-    const uint32_t t21 = t18 ? (127u - t16) : 0u;
-    const uint64_t t22 = ((t20 << 39u) >> ((t21 < 63u) ? t21 : 63u)) + (0x4000000000000000ull >> ((t19 < 63u) ? t19 : 63u));
+    const bool t13 = (((uint32_t)((certmath_internal_uint)((t7 >> UINT32_C(30))) + (t9 ? UINT32_C(1) : UINT32_C(0)))) & UINT32_C(1)) == UINT32_C(0);
+    const bool t14 = t0 < UINT32_C(0x800000);
+    const uint32_t t15 = (uint32_t)((certmath_internal_uint)(certmath_internal_clz((t14 ? (t0 | UINT32_C(1)) : UINT32_C(0x800000)))) - UINT32_C(8));
+    const uint32_t t16 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t0 >> UINT32_C(23))) + (t14 ? UINT32_C(1) : UINT32_C(0))))) - t15);
+    const uint32_t t17 = (uint32_t)((certmath_internal_uint)(t16) - UINT32_C(127));
+    const bool t18 = (t16 ^ UINT32_C(0x80000000)) < UINT32_C(0x8000007f);
+    const uint32_t t19 = t18 ? UINT32_C(0) : t17;
+    const uint64_t t20 = (uint64_t)(UINT32_C(0)) << 32 | ((((uint32_t)((certmath_internal_uint)(t0) << t15)) & UINT32_C(0x7fffff)) | UINT32_C(0x800000));
+    const uint32_t t21 = t18 ? ((uint32_t)((certmath_internal_uint)(UINT32_C(127)) - t16)) : UINT32_C(0);
+    const uint64_t t22 = ((t20 << UINT32_C(39)) >> ((t21 < UINT32_C(63)) ? t21 : UINT32_C(63))) + (0x4000000000000000ull >> ((t19 < UINT32_C(63)) ? t19 : UINT32_C(63)));
     const uint32_t t23 = certmath_internal_clz64(t22);
-    const uint32_t t24 = t1 ? t17 : ((t19 + 1u) - t23);
-    const bool t25 = (t24 ^ 0x80000000u) < 0x80000003u;
-    const uint64_t t26 = t20 << 40u;
+    const uint32_t t24 = t1 ? t17 : ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t19) + UINT32_C(1)))) - t23));
+    const bool t25 = (t24 ^ UINT32_C(0x80000000)) < UINT32_C(0x80000003);
+    const uint64_t t26 = t20 << UINT32_C(40);
     const uint64_t t27 = t1 ? t26 : (t22 << t23);
-    const uint32_t t28 = 3u - t24;
-    const uint64_t t29 = t25 ? (t27 >> ((t28 < 63u) ? t28 : 63u)) : 0x8000000000000000ull;
+    const uint32_t t28 = (uint32_t)((certmath_internal_uint)(UINT32_C(3)) - t24);
+    const uint64_t t29 = t25 ? (t27 >> ((t28 < UINT32_C(63)) ? t28 : UINT32_C(63))) : 0x8000000000000000ull;
     const uint64_t t30 = t29 + 0x7000000000000000ull;
     const uint64_t t31 = certmath_internal_mulhi(t29, t30);
     const uint64_t t32 = t31 + 0xc00000000000000ull;
@@ -1685,363 +1709,363 @@ CERTMATH_INTERNAL_FN uint32_t certmath_digamma_bits(uint32_t x) {
     const uint64_t t41 = certmath_internal_mulhi((t35 << t36), (t39 << t40));
     const uint32_t t42 = certmath_internal_clz64(t41);
     const uint64_t t43 = t31 << t33;
-    const uint64_t t44 = certmath_internal_mulhi(((t37 >> 2u) + (t38 >> 2u)), certmath_internal_mulhi(t43, t34)) + certmath_internal_mulhi(((t43 >> 2u) + (t34 >> 2u)), t39);
+    const uint64_t t44 = certmath_internal_mulhi(((t37 >> UINT32_C(2)) + (t38 >> UINT32_C(2))), certmath_internal_mulhi(t43, t34)) + certmath_internal_mulhi(((t43 >> UINT32_C(2)) + (t34 >> UINT32_C(2))), t39);
     const uint32_t t45 = certmath_internal_clz64(t44);
     const uint64_t t46 = certmath_internal_mulhi(certmath_internal_mulhi((t44 << t45), (t29 + 0x3800000000000000ull)), 0xb8aa3b295c17f0bcull);
     const uint32_t t47 = certmath_internal_clz64(t46);
-    const uint32_t t48 = t25 ? (((((t42 - t47) + 3u) - t24) + (t36 + t40)) - t45) : 0u;
+    const uint32_t t48 = t25 ? ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t42) - t47))) + UINT32_C(3)))) - t24))) + ((uint32_t)((certmath_internal_uint)(t36) + t40))))) - t45)) : UINT32_C(0);
     const bool t49 = !t13;
     const uint64_t t50 = t12 ? 1ull : t11;
     const uint64_t t51 = certmath_internal_mulhi(t50, t50);
     const uint32_t t52 = (uint32_t)(t51 >> 32);
-    const uint64_t t53 = (uint64_t)(t52) * (0x36dc49fu - (uint32_t)(((uint64_t)(t52) * (0x90631u - (uint32_t)(((uint64_t)(t52) * 0x12a1u) >> 32))) >> 32));
-    const uint64_t t54 = 0x1e1f506891babbull - certmath_internal_mulhi(t51, (0xd368f9510254ull - (((uint64_t)(t52) * (0xfce9c51cu - (uint32_t)(t53 >> 32))) >> 22u)));
+    const uint64_t t53 = (uint64_t)(t52) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x36dc49f)) - (uint32_t)(((uint64_t)(t52) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x90631)) - (uint32_t)(((uint64_t)(t52) * UINT32_C(0x12a1)) >> 32)))) >> 32)));
+    const uint64_t t54 = 0x1e1f506891babbull - certmath_internal_mulhi(t51, (0xd368f9510254ull - (((uint64_t)(t52) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0xfce9c51c)) - (uint32_t)(t53 >> 32)))) >> UINT32_C(22))));
     const uint64_t t55 = certmath_internal_mulhi(t51, (0x9de9e64df22ef2d2ull - certmath_internal_mulhi(t51, (0x20783e1036b58767ull - certmath_internal_mulhi(t51, (0x2aba78fc797ff40ull - certmath_internal_mulhi(t51, t54)))))));
     const uint64_t t56 = 0x8000000000000000ull - t55;
     const uint32_t t57 = certmath_internal_clz64((t50 | 1ull));
-    const uint64_t t58 = (t50 << t57) | ((uint64_t)(0u) << 32 | (uint32_t)((((uint64_t)(0u) << 32 | (0u ^ t10)) << t57) >> 32));
-    const uint64_t t59 = (uint64_t)(t52) * (0x2df5b74u - (uint32_t)(((uint64_t)(t52) * (0x6abb1u - (uint32_t)(((uint64_t)(t52) * 0xc52u) >> 32))) >> 32));
-    const uint64_t t60 = 0x541e0d21fb9e0ull - certmath_internal_mulhi(t51, (0x1e3074fde887ull - (((uint64_t)(t52) * (0xf47a1a68u - (uint32_t)(t59 >> 32))) >> 25u)));
+    const uint64_t t58 = (t50 << t57) | ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)((((uint64_t)(UINT32_C(0)) << 32 | (UINT32_C(0) ^ t10)) << t57) >> 32));
+    const uint64_t t59 = (uint64_t)(t52) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x2df5b74)) - (uint32_t)(((uint64_t)(t52) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x6abb1)) - (uint32_t)(((uint64_t)(t52) * UINT32_C(0xc52)) >> 32)))) >> 32)));
+    const uint64_t t60 = 0x541e0d21fb9e0ull - certmath_internal_mulhi(t51, (0x1e3074fde887ull - (((uint64_t)(t52) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0xf47a1a68)) - (uint32_t)(t59 >> 32)))) >> UINT32_C(25))));
     const uint64_t t61 = certmath_internal_mulhi(t51, (0x52aef39896f94afbull - certmath_internal_mulhi(t51, (0xa335e33bad570e9ull - certmath_internal_mulhi(t51, (0x9969667315ec2eull - certmath_internal_mulhi(t51, t60)))))));
     const uint64_t t62 = certmath_internal_mulhi((t2 ? t26 : t58), (0xc90fdaa22168c235ull - t61));
     const uint64_t t63 = t49 ? t56 : t62;
     const uint32_t t64 = certmath_internal_clz64(t63);
     const uint64_t t65 = certmath_internal_mulhi((t49 ? t62 : t56), 0x91091822daef5ce3ull);
     const uint32_t t66 = certmath_internal_clz64(t65);
-    const uint32_t t67 = t2 ? (125u - t16) : t57;
-    const uint32_t t68 = t1 ? t48 : (((t64 - t66) + 3u) + (t49 ? (0u - t67) : t67));
-    const bool t69 = !((t68 ^ 0x80000000u) < 0x8000001fu);
-    const uint32_t t70 = t25 ? 3u : t24;
+    const uint32_t t67 = t2 ? ((uint32_t)((certmath_internal_uint)(UINT32_C(125)) - t16)) : t57;
+    const uint32_t t68 = t1 ? t48 : ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t64) - t66))) + UINT32_C(3)))) + (t49 ? ((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t67)) : t67)));
+    const bool t69 = !((t68 ^ UINT32_C(0x80000000)) < UINT32_C(0x8000001f));
+    const uint32_t t70 = t25 ? UINT32_C(3) : t24;
     const uint64_t t71 = t25 ? (t29 + 0x8000000000000000ull) : t27;
     const uint64_t t72 = certmath_internal_log2_fraction(t71);
-    const uint32_t t73 = t70 - 1u;
-    const uint64_t t74 = certmath_internal_divide(0x4000000000000000ull, t71) >> ((t73 < 63u) ? t73 : 63u);
-    const uint64_t t75 = t74 << 2u;
+    const uint32_t t73 = (uint32_t)((certmath_internal_uint)(t70) - UINT32_C(1));
+    const uint64_t t74 = certmath_internal_divide(0x4000000000000000ull, t71) >> ((t73 < UINT32_C(63)) ? t73 : UINT32_C(63));
+    const uint64_t t75 = t74 << UINT32_C(2);
     const uint64_t t76 = certmath_internal_mulhi(t75, t75);
     const uint32_t t77 = (uint32_t)(t76 >> 32);
-    const uint64_t t78 = (uint64_t)(t77) * (0xa2a45u - (uint32_t)(((uint64_t)(t77) * (0x9a7dcu - (uint32_t)(((uint64_t)(t77) * 0xabb24u) >> 32))) >> 32));
-    const uint32_t t79 = (uint32_t)(((uint64_t)(t77) * (0x131589u - (uint32_t)(((uint64_t)(t77) * (0xcb07du - (uint32_t)(t78 >> 32))) >> 32))) >> 32);
-    const uint32_t t80 = 0xf6384fu - (uint32_t)(((uint64_t)(t77) * (0x51dac4u - (uint32_t)(((uint64_t)(t77) * (0x233f55u - t79)) >> 32))) >> 32);
-    const uint64_t t81 = (uint64_t)(t77) * (0x166235b7u - (uint32_t)(((uint64_t)(t77) * (0x3e5254eu - (uint32_t)(((uint64_t)(t77) * t80) >> 32))) >> 32));
-    const uint64_t t82 = 0x313e762d299ffcull - certmath_internal_mulhi(t76, (0x177313b3fb70cull - (((uint64_t)(t77) * (0xc4f9d8b5u - (uint32_t)(t81 >> 32))) >> 19u)));
+    const uint64_t t78 = (uint64_t)(t77) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0xa2a45)) - (uint32_t)(((uint64_t)(t77) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x9a7dc)) - (uint32_t)(((uint64_t)(t77) * UINT32_C(0xabb24)) >> 32)))) >> 32)));
+    const uint32_t t79 = (uint32_t)(((uint64_t)(t77) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x131589)) - (uint32_t)(((uint64_t)(t77) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0xcb07d)) - (uint32_t)(t78 >> 32)))) >> 32)))) >> 32);
+    const uint32_t t80 = (uint32_t)((certmath_internal_uint)(UINT32_C(0xf6384f)) - (uint32_t)(((uint64_t)(t77) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x51dac4)) - (uint32_t)(((uint64_t)(t77) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x233f55)) - t79))) >> 32)))) >> 32));
+    const uint64_t t81 = (uint64_t)(t77) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x166235b7)) - (uint32_t)(((uint64_t)(t77) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x3e5254e)) - (uint32_t)(((uint64_t)(t77) * t80) >> 32)))) >> 32)));
+    const uint64_t t82 = 0x313e762d299ffcull - certmath_internal_mulhi(t76, (0x177313b3fb70cull - (((uint64_t)(t77) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0xc4f9d8b5)) - (uint32_t)(t81 >> 32)))) >> UINT32_C(19))));
     const uint64_t t83 = certmath_internal_mulhi(t74, (0xb8aa3b295c17f0bcull + certmath_internal_mulhi(t74, (0x1ec709dc3a03fd75ull - certmath_internal_mulhi(t76, t82)))));
-    const uint32_t t84 = t70 - ((t72 < t83) ? 1u : 0u);
-    const uint32_t t85 = (t1 ? 0u : t48) + 1u;
-    const bool t86 = (t85 ^ 0x80000000u) < 0x80000000u;
-    const uint64_t t87 = t25 ? certmath_internal_divide(((t46 << t47) >> 1u), (t41 << t42)) : 0ull;
-    const uint32_t t88 = (t86 ? 0u : t85) & 63u;
+    const uint32_t t84 = (uint32_t)((certmath_internal_uint)(t70) - ((t72 < t83) ? UINT32_C(1) : UINT32_C(0)));
+    const uint32_t t85 = (uint32_t)((certmath_internal_uint)((t1 ? UINT32_C(0) : t48)) + UINT32_C(1));
+    const bool t86 = (t85 ^ UINT32_C(0x80000000)) < UINT32_C(0x80000000);
+    const uint64_t t87 = t25 ? certmath_internal_divide(((t46 << t47) >> UINT32_C(1)), (t41 << t42)) : 0ull;
+    const uint32_t t88 = (t86 ? UINT32_C(0) : t85) & UINT32_C(63);
     const uint64_t t89 = t72 - t83;
-    const uint32_t t90 = t86 ? (0u - t85) : 0u;
-    const uint64_t t91 = t86 ? (t87 >> ((t90 < 63u) ? t90 : 63u)) : (t87 << t88);
-    const uint32_t t92 = (t84 - (t86 ? 0u : (uint32_t)(((t87 >> 1u) >> (63u - t88))))) - ((t89 < t91) ? 1u : 0u);
+    const uint32_t t90 = t86 ? ((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t85)) : UINT32_C(0);
+    const uint64_t t91 = t86 ? (t87 >> ((t90 < UINT32_C(63)) ? t90 : UINT32_C(63))) : (t87 << t88);
+    const uint32_t t92 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t84) - (t86 ? UINT32_C(0) : (uint32_t)(((t87 >> UINT32_C(1)) >> ((uint32_t)((certmath_internal_uint)(UINT32_C(63)) - t88)))))))) - ((t89 < t91) ? UINT32_C(1) : UINT32_C(0)));
     const uint32_t t93 = t1 ? t84 : t92;
-    const bool t94 = t93 < 0x80000000u;
+    const bool t94 = t93 < UINT32_C(0x80000000);
     const bool t95 = !t94;
     const bool t96 = t1 || ((t9 && t13) || (t8 && t49));
-    const uint64_t t97 = t1 ? t87 : certmath_internal_divide(((t65 << t66) >> 1u), (t63 << t64));
-    const uint64_t t98 = t97 >> 1u;
+    const uint64_t t97 = t1 ? t87 : certmath_internal_divide(((t65 << t66) >> UINT32_C(1)), (t63 << t64));
+    const uint64_t t98 = t97 >> UINT32_C(1);
     const uint64_t t99 = t1 ? t89 : (t89 - t91);
-    const uint64_t t100 = (uint64_t)((t95 ? ((0u - t93) - (!(t99 == 0ull) ? 1u : 0u)) : t93)) << 32 | (uint32_t)((t95 ? (0ull - t99) : t99) >> 32);
-    const uint32_t t101 = t68 - 31u;
-    const uint64_t t102 = (t100 >> ((t101 < 63u) ? t101 : 63u)) >> 1u;
+    const uint64_t t100 = (uint64_t)((t95 ? ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t93))) - (!(t99 == 0ull) ? UINT32_C(1) : UINT32_C(0)))) : t93)) << 32 | (uint32_t)((t95 ? (0ull - t99) : t99) >> 32);
+    const uint32_t t101 = (uint32_t)((certmath_internal_uint)(t68) - UINT32_C(31));
+    const uint64_t t102 = (t100 >> ((t101 < UINT32_C(63)) ? t101 : UINT32_C(63))) >> UINT32_C(1);
     const uint64_t t103 = ((t95 && t96) || (t94 && !t96)) ? (t98 + t102) : (t98 - t102);
-    const uint32_t t104 = (t69 ? 0u : t68) + 1u;
-    const bool t105 = (t104 ^ 0x80000000u) < 0x80000000u;
-    const uint32_t t106 = (t105 ? 0u : t104) & 63u;
-    const uint32_t t107 = t105 ? 0u : (uint32_t)((t98 >> (63u - t106)));
-    const uint32_t t108 = t105 ? (0u - t104) : 0u;
-    const uint64_t t109 = t105 ? (t97 >> ((t108 < 63u) ? t108 : 63u)) : (t97 << t106);
+    const uint32_t t104 = (uint32_t)((certmath_internal_uint)((t69 ? UINT32_C(0) : t68)) + UINT32_C(1));
+    const bool t105 = (t104 ^ UINT32_C(0x80000000)) < UINT32_C(0x80000000);
+    const uint32_t t106 = (t105 ? UINT32_C(0) : t104) & UINT32_C(63);
+    const uint32_t t107 = t105 ? UINT32_C(0) : (uint32_t)((t98 >> ((uint32_t)((certmath_internal_uint)(UINT32_C(63)) - t106))));
+    const uint32_t t108 = t105 ? ((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t104)) : UINT32_C(0);
+    const uint64_t t109 = t105 ? (t97 >> ((t108 < UINT32_C(63)) ? t108 : UINT32_C(63))) : (t97 << t106);
     const uint64_t t110 = t99 + t109;
-    const uint32_t t111 = t96 ? ((t93 - t107) - ((t99 < t109) ? 1u : 0u)) : ((t93 + t107) + ((t110 < t99) ? 1u : 0u));
-    const bool t112 = !(t111 < 0x80000000u);
+    const uint32_t t111 = t96 ? ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t93) - t107))) - ((t99 < t109) ? UINT32_C(1) : UINT32_C(0)))) : ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t93) + t107))) + ((t110 < t99) ? UINT32_C(1) : UINT32_C(0))));
+    const bool t112 = !(t111 < UINT32_C(0x80000000));
     const uint64_t t113 = t96 ? (t99 - t109) : t110;
-    const uint32_t t114 = t112 ? ((0u - t111) - (!(t113 == 0ull) ? 1u : 0u)) : t111;
-    const bool t115 = !(t114 == 0u);
+    const uint32_t t114 = t112 ? ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t111))) - (!(t113 == 0ull) ? UINT32_C(1) : UINT32_C(0)))) : t111;
+    const bool t115 = !(t114 == UINT32_C(0));
     const uint64_t t116 = (t112 ? (0ull - t113) : t113) | 1ull;
-    const uint32_t t117 = certmath_internal_clz((t114 | 1u));
-    const uint32_t t118 = 31u - t117;
-    const uint64_t t119 = (((uint64_t)(t114) << 32 | (uint32_t)(t116 >> 32)) << t117) | ((uint64_t)(0u) << 32 | (((uint32_t)(t116) >> 1u) >> t118));
+    const uint32_t t117 = certmath_internal_clz((t114 | UINT32_C(1)));
+    const uint32_t t118 = (uint32_t)((certmath_internal_uint)(UINT32_C(31)) - t117);
+    const uint64_t t119 = (((uint64_t)(t114) << 32 | (uint32_t)(t116 >> 32)) << t117) | ((uint64_t)(UINT32_C(0)) << 32 | (((uint32_t)(t116) >> UINT32_C(1)) >> t118));
     const uint64_t t120 = certmath_internal_mulhi((t69 ? t103 : (t115 ? t119 : t116)), 0xb17217f7d1cf79acull);
     const uint32_t t121 = certmath_internal_clz64(t120);
-    const uint32_t t122 = certmath_internal_round(((uint32_t)((t120 << t121) >> 32) >> 1u), true, (((t69 ? (t68 + 1u) : (t115 ? t118 : 0xffffffffu)) - t121) + 119u));
-    const uint32_t t123 = (!t1 && ((t12 && t13) || !(t0 < 0x4b000000u))) ? 0x7fc00000u : (t122 | (((t69 ? t96 : t112) ? 1u : 0u) << 31u));
-    return (0x7f800000u < t0) ? 0x7fc00000u : ((x == 0x7f800000u) ? 0x7f800000u : ((t0 < 0x200001u) ? ((x & 0x80000000u) ^ 0xff800000u) : t123));
+    const uint32_t t122 = certmath_internal_round(((uint32_t)((t120 << t121) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t69 ? ((uint32_t)((certmath_internal_uint)(t68) + UINT32_C(1))) : (t115 ? t118 : UINT32_C(0xffffffff)))) - t121))) + UINT32_C(119))));
+    const uint32_t t123 = (!t1 && ((t12 && t13) || !(t0 < UINT32_C(0x4b000000)))) ? UINT32_C(0x7fc00000) : (t122 | ((uint32_t)((certmath_internal_uint)(((t69 ? t96 : t112) ? UINT32_C(1) : UINT32_C(0))) << UINT32_C(31))));
+    return (UINT32_C(0x7f800000) < t0) ? UINT32_C(0x7fc00000) : ((x == UINT32_C(0x7f800000)) ? UINT32_C(0x7f800000) : ((t0 < UINT32_C(0x200001)) ? ((x & UINT32_C(0x80000000)) ^ UINT32_C(0xff800000)) : t123));
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_lambert_w0_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_lambert_w0_bits
+#ifndef CERTMATH_INCLUDED_certmath_lambert_w0_bits
+#define CERTMATH_INCLUDED_certmath_lambert_w0_bits
 // Lambert's W, principal branch: the w >= -1 with w e^w = x.
 CERTMATH_INTERNAL_FN uint32_t certmath_lambert_w0_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const bool t1 = t0 < 0x33000000u;
-    const bool t2 = x < 0x80000000u;
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const bool t1 = t0 < UINT32_C(0x33000000);
+    const bool t2 = x < UINT32_C(0x80000000);
     const bool t3 = !t2;
-    const bool t4 = t0 < 0x3c800000u;
-    const uint32_t t5 = t1 ? 0x33000000u : t0;
-    const uint32_t t6 = (t5 < 0x3c800000u) ? t5 : 0x3c800000u;
-    const uint64_t t7 = (uint64_t)(0u) << 32 | ((t6 & 0x7fffffu) | 0x800000u);
-    const uint32_t t8 = t6 >> 23u;
-    const uint64_t t9 = t7 << (t8 - 84u);
+    const bool t4 = t0 < UINT32_C(0x3c800000);
+    const uint32_t t5 = t1 ? UINT32_C(0x33000000) : t0;
+    const uint32_t t6 = (t5 < UINT32_C(0x3c800000)) ? t5 : UINT32_C(0x3c800000);
+    const uint64_t t7 = (uint64_t)(UINT32_C(0)) << 32 | ((t6 & UINT32_C(0x7fffff)) | UINT32_C(0x800000));
+    const uint32_t t8 = t6 >> UINT32_C(23);
+    const uint64_t t9 = t7 << ((uint32_t)((certmath_internal_uint)(t8) - UINT32_C(84)));
     const uint64_t t10 = certmath_internal_mulhi(t9, t9);
     const uint32_t t11 = (uint32_t)(t10 >> 32);
-    const uint64_t t12 = (uint64_t)(t11) * (0x3b500750u + (uint32_t)(((uint64_t)(t11) * (0x144e4c21u + (uint32_t)(((uint64_t)(t11) * 0x74eb990u) >> 32))) >> 32));
-    const uint64_t t13 = 0xc00000000000000ull + certmath_internal_mulhi(t10, (0x29aaaaaaaaaaaabull + (certmath_internal_mulhi32(t10, (0xbabe93e9u + (uint32_t)(t12 >> 32))) >> 8u)));
+    const uint64_t t12 = (uint64_t)(t11) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x3b500750)) + (uint32_t)(((uint64_t)(t11) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x144e4c21)) + (uint32_t)(((uint64_t)(t11) * UINT32_C(0x74eb990)) >> 32)))) >> 32)));
+    const uint64_t t13 = 0xc00000000000000ull + certmath_internal_mulhi(t10, (0x29aaaaaaaaaaaabull + (certmath_internal_mulhi32(t10, ((uint32_t)((certmath_internal_uint)(UINT32_C(0xbabe93e9)) + (uint32_t)(t12 >> 32)))) >> UINT32_C(8))));
     const uint64_t t14 = 0x8000000000000000ull + certmath_internal_mulhi(t10, t13);
-    const uint64_t t15 = (uint64_t)(t11) * (0x44e4af2fu + (uint32_t)(((uint64_t)(t11) * (0x183ca45fu + (uint32_t)(((uint64_t)(t11) * 0x8e42004u) >> 32))) >> 32));
-    const uint64_t t16 = 0x555555555555555ull + certmath_internal_mulhi(t10, (0x15999999999999aull + (certmath_internal_mulhi32(t10, (0xd00d00d0u + (uint32_t)(t15 >> 32))) >> 9u)));
+    const uint64_t t15 = (uint64_t)(t11) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x44e4af2f)) + (uint32_t)(((uint64_t)(t11) * ((uint32_t)((certmath_internal_uint)(UINT32_C(0x183ca45f)) + (uint32_t)(((uint64_t)(t11) * UINT32_C(0x8e42004)) >> 32)))) >> 32)));
+    const uint64_t t16 = 0x555555555555555ull + certmath_internal_mulhi(t10, (0x15999999999999aull + (certmath_internal_mulhi32(t10, ((uint32_t)((certmath_internal_uint)(UINT32_C(0xd00d00d0)) + (uint32_t)(t15 >> 32)))) >> UINT32_C(9))));
     const uint64_t t17 = certmath_internal_mulhi(t9, (0x2000000000000000ull + certmath_internal_mulhi(t10, t16)));
-    const uint32_t t18 = t4 ? 0x3c800000u : t0;
-    const uint32_t t19 = t2 ? ((t18 < 0x7f7fffffu) ? t18 : 0x7f7fffffu) : ((t18 < 0x3ebc5ab1u) ? t18 : 0x3ebc5ab1u);
-    const uint32_t t20 = t19 >> 23u;
-    const bool t21 = t20 < 127u;
-    const uint32_t t22 = t21 ? 0u : (t20 - 127u);
-    const uint32_t t23 = (t19 & 0x7fffffu) | 0x800000u;
-    const uint64_t t24 = certmath_internal_mulhi((((uint64_t)(0u) << 32 | t23) << 40u), 0xadf85458a2bb4a9bull);
-    const uint64_t t25 = (t24 >> (t21 ? (127u - t20) : 0u)) + (0x2000000000000000ull >> ((t22 < 63u) ? t22 : 63u));
-    const uint64_t t26 = ((uint64_t)(t23) * 0xa2bb4a9au) + ((uint64_t)(0u) << 32 | (uint32_t)(((uint64_t)(t23) * 0xafdc5620u) >> 32));
-    const uint64_t t27 = ((uint64_t)(t23) * 0xadf85458u) + ((uint64_t)(0u) << 32 | (uint32_t)(t26 >> 32));
-    const uint32_t t28 = 149u - (((t20 < 126u) ? t20 : 126u) + 1u);
-    const uint64_t t29 = (((uint64_t)((uint32_t)(t27)) << 32 | (uint32_t)(t26)) >> t28) | (((uint64_t)(0u) << 32 | (uint32_t)(t27 >> 32)) << (64u - t28));
-    const uint64_t t30 = t2 ? (t25 >> (~(t22 & 1u) & 1u)) : (0ull - t29);
-    const uint32_t t31 = certmath_internal_clz64(t30) & 0xfffffffeu;
-    const uint32_t t32 = (t2 ? ((t22 + 4u) >> 1u) : 0u) - (t31 >> 1u);
-    const bool t33 = (t32 ^ 0x80000000u) < 0x80000000u;
-    const uint32_t t34 = t33 ? 0u : t32;
+    const uint32_t t18 = t4 ? UINT32_C(0x3c800000) : t0;
+    const uint32_t t19 = t2 ? ((t18 < UINT32_C(0x7f7fffff)) ? t18 : UINT32_C(0x7f7fffff)) : ((t18 < UINT32_C(0x3ebc5ab1)) ? t18 : UINT32_C(0x3ebc5ab1));
+    const uint32_t t20 = t19 >> UINT32_C(23);
+    const bool t21 = t20 < UINT32_C(127);
+    const uint32_t t22 = t21 ? UINT32_C(0) : ((uint32_t)((certmath_internal_uint)(t20) - UINT32_C(127)));
+    const uint32_t t23 = (t19 & UINT32_C(0x7fffff)) | UINT32_C(0x800000);
+    const uint64_t t24 = certmath_internal_mulhi((((uint64_t)(UINT32_C(0)) << 32 | t23) << UINT32_C(40)), 0xadf85458a2bb4a9bull);
+    const uint64_t t25 = (t24 >> (t21 ? ((uint32_t)((certmath_internal_uint)(UINT32_C(127)) - t20)) : UINT32_C(0))) + (0x2000000000000000ull >> ((t22 < UINT32_C(63)) ? t22 : UINT32_C(63)));
+    const uint64_t t26 = ((uint64_t)(t23) * UINT32_C(0xa2bb4a9a)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(((uint64_t)(t23) * UINT32_C(0xafdc5620)) >> 32));
+    const uint64_t t27 = ((uint64_t)(t23) * UINT32_C(0xadf85458)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t26 >> 32));
+    const uint32_t t28 = (uint32_t)((certmath_internal_uint)(UINT32_C(149)) - ((uint32_t)((certmath_internal_uint)(((t20 < UINT32_C(126)) ? t20 : UINT32_C(126))) + UINT32_C(1))));
+    const uint64_t t29 = (((uint64_t)((uint32_t)(t27)) << 32 | (uint32_t)(t26)) >> t28) | (((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t27 >> 32)) << ((uint32_t)((certmath_internal_uint)(UINT32_C(64)) - t28)));
+    const uint64_t t30 = t2 ? (t25 >> (((uint32_t)~(certmath_internal_uint)((t22 & UINT32_C(1)))) & UINT32_C(1))) : (0ull - t29);
+    const uint32_t t31 = certmath_internal_clz64(t30) & UINT32_C(0xfffffffe);
+    const uint32_t t32 = (uint32_t)((certmath_internal_uint)((t2 ? (((uint32_t)((certmath_internal_uint)(t22) + UINT32_C(4))) >> UINT32_C(1)) : UINT32_C(0))) - (t31 >> UINT32_C(1)));
+    const bool t33 = (t32 ^ UINT32_C(0x80000000)) < UINT32_C(0x80000000);
+    const uint32_t t34 = t33 ? UINT32_C(0) : t32;
     const uint64_t t35 = t30 << t31;
-    const uint32_t t36 = t33 ? (0u - t32) : 0u;
-    const uint64_t t37 = ((certmath_internal_mulhi(t35, certmath_internal_inverse_root(t35)) >> 1u) >> ((t36 < 63u) ? t36 : 63u)) + (0x4000000000000000ull >> ((t34 < 63u) ? t34 : 63u));
+    const uint32_t t36 = t33 ? ((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t32)) : UINT32_C(0);
+    const uint64_t t37 = ((certmath_internal_mulhi(t35, certmath_internal_inverse_root(t35)) >> UINT32_C(1)) >> ((t36 < UINT32_C(63)) ? t36 : UINT32_C(63))) + (0x4000000000000000ull >> ((t34 < UINT32_C(63)) ? t34 : UINT32_C(63)));
     const uint32_t t38 = certmath_internal_clz64(t37);
-    const uint64_t t39 = (((uint64_t)(0u) << 32 | ((t34 + 1u) - t38)) << 57u) | (certmath_internal_log2_fraction((t37 << t38)) >> 7u);
+    const uint64_t t39 = (((uint64_t)(UINT32_C(0)) << 32 | ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t34) + UINT32_C(1)))) - t38))) << UINT32_C(57)) | (certmath_internal_log2_fraction((t37 << t38)) >> UINT32_C(7));
     const uint32_t t40 = (uint32_t)(t39 >> 32);
-    const bool t41 = !(t40 < 0x1c000000u);
-    const uint32_t t42 = t41 ? 0x50000000u : 0xe000000u;
+    const bool t41 = !(t40 < UINT32_C(0x1c000000));
+    const uint32_t t42 = t41 ? UINT32_C(0x50000000) : UINT32_C(0xe000000);
     const bool t43 = t40 < t42;
-    const uint64_t t44 = ((uint64_t)((t43 ? (t42 - t40) : (t40 - t42))) * (t41 ? 0x9d89d89u : 0x24924924u)) << 7u;
+    const uint64_t t44 = ((uint64_t)((t43 ? ((uint32_t)((certmath_internal_uint)(t42) - t40)) : ((uint32_t)((certmath_internal_uint)(t40) - t42)))) * (t41 ? UINT32_C(0x9d89d89) : UINT32_C(0x24924924))) << UINT32_C(7);
     const uint64_t t45 = certmath_internal_mulhi(t44, t44);
     const uint32_t t46 = (uint32_t)(t45 >> 32);
-    const uint32_t t47 = t41 ? 0xffc571b0u : 0x4f285au;
-    const uint32_t t48 = ((t41 ? 0xfe8b7c64u : 0xfe8e0cfeu) + (uint32_t)(((uint64_t)(t46) * t47) >> 32)) - ((t47 < 0x80000000u) ? 0u : t46);
-    const uint32_t t49 = ((t41 ? 0xfbea5a3eu : 0x11b2be2u) + (uint32_t)(((uint64_t)(t46) * t48) >> 32)) - t46;
-    const uint32_t t50 = ((t41 ? 0xf18dbf4fu : 0xce71884u) + (uint32_t)(((uint64_t)(t46) * t49) >> 32)) - ((t49 < 0x80000000u) ? 0u : t46);
-    const uint32_t t51 = ((t41 ? 0xceb67896u : 0xbe7f0112u) + (uint32_t)(((uint64_t)(t46) * t50) >> 32)) - ((t50 < 0x80000000u) ? 0u : t46);
-    const uint64_t t52 = (t41 ? 0x52725e7c216f95b2ull : 0x4716176a17040bf1ull) + ((((certmath_internal_mulhi32(t45, t51) - t45) + 0x8000000000000000ull) >> 5u) - 0x400000000000000ull);
-    const uint64_t t53 = (uint64_t)(t46) * (((t41 ? 0x1e71edeu : 0x49c1a2u) + (uint32_t)(((uint64_t)(t46) * (t41 ? 0xffeda246u : 0xffc2300fu)) >> 32)) - t46);
-    const uint32_t t54 = (t41 ? 0xfce5ea5u : 0xefda1da4u) + (uint32_t)(((uint64_t)(t46) * ((t41 ? 0x429361du : 0x3c7e072u) + (uint32_t)(t53 >> 32))) >> 32);
-    const uint32_t t55 = ((t41 ? 0x34f2a67du : 0x3c0c2ecu) + (uint32_t)(((uint64_t)(t46) * t54) >> 32)) - ((t54 < 0x80000000u) ? 0u : t46);
-    const uint64_t t56 = (((certmath_internal_mulhi32(t45, t55) - ((t55 < 0x80000000u) ? 0ull : t45)) + 0x8000000000000000ull) >> 6u) - 0x200000000000000ull;
+    const uint32_t t47 = t41 ? UINT32_C(0xffc571b0) : UINT32_C(0x4f285a);
+    const uint32_t t48 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t41 ? UINT32_C(0xfe8b7c64) : UINT32_C(0xfe8e0cfe))) + (uint32_t)(((uint64_t)(t46) * t47) >> 32)))) - ((t47 < UINT32_C(0x80000000)) ? UINT32_C(0) : t46));
+    const uint32_t t49 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t41 ? UINT32_C(0xfbea5a3e) : UINT32_C(0x11b2be2))) + (uint32_t)(((uint64_t)(t46) * t48) >> 32)))) - t46);
+    const uint32_t t50 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t41 ? UINT32_C(0xf18dbf4f) : UINT32_C(0xce71884))) + (uint32_t)(((uint64_t)(t46) * t49) >> 32)))) - ((t49 < UINT32_C(0x80000000)) ? UINT32_C(0) : t46));
+    const uint32_t t51 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t41 ? UINT32_C(0xceb67896) : UINT32_C(0xbe7f0112))) + (uint32_t)(((uint64_t)(t46) * t50) >> 32)))) - ((t50 < UINT32_C(0x80000000)) ? UINT32_C(0) : t46));
+    const uint64_t t52 = (t41 ? 0x52725e7c216f95b2ull : 0x4716176a17040bf1ull) + ((((certmath_internal_mulhi32(t45, t51) - t45) + 0x8000000000000000ull) >> UINT32_C(5)) - 0x400000000000000ull);
+    const uint64_t t53 = (uint64_t)(t46) * ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t41 ? UINT32_C(0x1e71ede) : UINT32_C(0x49c1a2))) + (uint32_t)(((uint64_t)(t46) * (t41 ? UINT32_C(0xffeda246) : UINT32_C(0xffc2300f))) >> 32)))) - t46));
+    const uint32_t t54 = (uint32_t)((certmath_internal_uint)((t41 ? UINT32_C(0xfce5ea5) : UINT32_C(0xefda1da4))) + (uint32_t)(((uint64_t)(t46) * ((uint32_t)((certmath_internal_uint)((t41 ? UINT32_C(0x429361d) : UINT32_C(0x3c7e072))) + (uint32_t)(t53 >> 32)))) >> 32));
+    const uint32_t t55 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t41 ? UINT32_C(0x34f2a67d) : UINT32_C(0x3c0c2ec))) + (uint32_t)(((uint64_t)(t46) * t54) >> 32)))) - ((t54 < UINT32_C(0x80000000)) ? UINT32_C(0) : t46));
+    const uint64_t t56 = (((certmath_internal_mulhi32(t45, t55) - ((t55 < UINT32_C(0x80000000)) ? 0ull : t45)) + 0x8000000000000000ull) >> UINT32_C(6)) - 0x200000000000000ull;
     const uint64_t t57 = (t41 ? 0x2f5d573e307c10full : 0x6d6c3b497855721ull) + t56;
-    const uint64_t t58 = certmath_internal_mulhi(t44, t57) - (((uint32_t)(t57 >> 32) < 0x80000000u) ? 0ull : t44);
+    const uint64_t t58 = certmath_internal_mulhi(t44, t57) - (((uint32_t)(t57 >> 32) < UINT32_C(0x80000000)) ? 0ull : t44);
     const uint64_t t59 = certmath_internal_mulhi(t39, (!t43 ? (t52 + t58) : (t52 - t58)));
     const uint32_t t60 = certmath_internal_clz64(t59);
-    const uint32_t t61 = (uint32_t)((t59 << t60) >> 32) >> 8u;
-    const uint64_t t62 = ((uint64_t)(0u) << 32 | t61) << 40u;
-    const uint32_t t63 = 135u - t60;
-    const bool t64 = t63 < 127u;
-    const uint32_t t65 = t64 ? (127u - t63) : 0u;
+    const uint32_t t61 = (uint32_t)((t59 << t60) >> 32) >> UINT32_C(8);
+    const uint64_t t62 = ((uint64_t)(UINT32_C(0)) << 32 | t61) << UINT32_C(40);
+    const uint32_t t63 = (uint32_t)((certmath_internal_uint)(UINT32_C(135)) - t60);
+    const bool t64 = t63 < UINT32_C(127);
+    const uint32_t t65 = t64 ? ((uint32_t)((certmath_internal_uint)(UINT32_C(127)) - t63)) : UINT32_C(0);
     const uint64_t t66 = t62 >> t65;
-    const uint32_t t67 = t64 ? 0u : (t63 - 127u);
+    const uint32_t t67 = t64 ? UINT32_C(0) : ((uint32_t)((certmath_internal_uint)(t63) - UINT32_C(127)));
     const uint64_t t68 = 0x8000000000000000ull >> t67;
-    const uint64_t t69 = ((uint64_t)(t61) * 0x5c17f0bbu) + ((uint64_t)(0u) << 32 | (uint32_t)(((uint64_t)(t61) * 0xbe87fed0u) >> 32));
-    const uint64_t t70 = ((uint64_t)(t61) * 0xb8aa3b29u) + ((uint64_t)(0u) << 32 | (uint32_t)(t69 >> 32));
-    const uint64_t t71 = (uint64_t)(0u) << 32 | (uint32_t)(t70 >> 32);
-    const uint32_t t72 = 149u - t63;
-    const uint64_t t73 = (((uint64_t)((uint32_t)(t70)) << 32 | (uint32_t)(t69)) >> t72) | (t71 << (64u - t72));
-    const uint32_t t74 = (0u - (uint32_t)((t71 >> t72))) - (!(t73 == 0ull) ? 1u : 0u);
-    const uint32_t t75 = ((t20 - 124u) + t74) - t67;
+    const uint64_t t69 = ((uint64_t)(t61) * UINT32_C(0x5c17f0bb)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(((uint64_t)(t61) * UINT32_C(0xbe87fed0)) >> 32));
+    const uint64_t t70 = ((uint64_t)(t61) * UINT32_C(0xb8aa3b29)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t69 >> 32));
+    const uint64_t t71 = (uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t70 >> 32);
+    const uint32_t t72 = (uint32_t)((certmath_internal_uint)(UINT32_C(149)) - t63);
+    const uint64_t t73 = (((uint64_t)((uint32_t)(t70)) << 32 | (uint32_t)(t69)) >> t72) | (t71 << ((uint32_t)((certmath_internal_uint)(UINT32_C(64)) - t72)));
+    const uint32_t t74 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(0)) - (uint32_t)((t71 >> t72))))) - (!(t73 == 0ull) ? UINT32_C(1) : UINT32_C(0)));
+    const uint32_t t75 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t20) - UINT32_C(124)))) + t74))) - t67);
     const uint64_t t76 = certmath_internal_mulhi(t24, certmath_internal_pow2((0ull - t73)));
-    const uint32_t t77 = 0u - t75;
-    const uint64_t t78 = ((t75 ^ 0x80000000u) < 0x80000000u) ? (t76 >> ((t77 < 63u) ? t77 : 63u)) : (t76 << (t75 & 3u));
+    const uint32_t t77 = (uint32_t)((certmath_internal_uint)(UINT32_C(0)) - t75);
+    const uint64_t t78 = ((t75 ^ UINT32_C(0x80000000)) < UINT32_C(0x80000000)) ? (t76 >> ((t77 < UINT32_C(63)) ? t77 : UINT32_C(63))) : (t76 << (t75 & UINT32_C(3)));
     const uint64_t t79 = t68 - t66;
     const uint64_t t80 = t2 ? ((t78 + t68) - t66) : (t79 - t78);
-    const bool t81 = !((uint32_t)(t80 >> 32) < 0x80000000u);
+    const bool t81 = !((uint32_t)(t80 >> 32) < UINT32_C(0x80000000));
     const uint64_t t82 = certmath_internal_divide(0x4000000000000000ull, t62);
-    const uint64_t t83 = certmath_internal_mulhi(((t81 ? (0ull - t80) : t80) << (t65 + 2u)), t82);
+    const uint64_t t83 = certmath_internal_mulhi(((t81 ? (0ull - t80) : t80) << ((uint32_t)((certmath_internal_uint)(t65) + UINT32_C(2)))), t82);
     const uint64_t t84 = certmath_internal_mulhi(t83, t83);
-    const uint64_t t85 = certmath_internal_mulhi((t83 << (t65 + 1u)), t82) >> t67;
+    const uint64_t t85 = certmath_internal_mulhi((t83 << ((uint32_t)((certmath_internal_uint)(t65) + UINT32_C(1)))), t82) >> t67;
     const uint64_t t86 = certmath_internal_mulhi(t83, t85);
-    const uint64_t t87 = certmath_internal_mulhi(t83, ((certmath_internal_mulhi(t84, 0x5555555555555555ull) + certmath_internal_mulhi(t86, 0xaaaaaaaaaaaaaaabull)) + (certmath_internal_mulhi(t85, t85) >> 1u)));
+    const uint64_t t87 = certmath_internal_mulhi(t83, ((certmath_internal_mulhi(t84, 0x5555555555555555ull) + certmath_internal_mulhi(t86, 0xaaaaaaaaaaaaaaabull)) + (certmath_internal_mulhi(t85, t85) >> UINT32_C(1))));
     const uint64_t t88 = t83 + t87;
-    const uint64_t t89 = (t81 ? (0ull - t88) : t88) - ((t84 >> 1u) + (t86 >> 1u));
-    const uint64_t t90 = ((uint32_t)(t89 >> 32) < 0x80000000u) ? ((t89 >> 1u) >> t67) : (0ull - (((0ull - t89) >> 1u) >> t67));
-    const uint64_t t91 = t4 ? certmath_internal_mulhi((t7 << 40u), (t3 ? (t14 + t17) : (t14 - t17))) : (t2 ? ((t66 - t68) + t90) : (t79 - t90));
+    const uint64_t t89 = (t81 ? (0ull - t88) : t88) - ((t84 >> UINT32_C(1)) + (t86 >> UINT32_C(1)));
+    const uint64_t t90 = ((uint32_t)(t89 >> 32) < UINT32_C(0x80000000)) ? ((t89 >> UINT32_C(1)) >> t67) : (0ull - (((0ull - t89) >> UINT32_C(1)) >> t67));
+    const uint64_t t91 = t4 ? certmath_internal_mulhi((t7 << UINT32_C(40)), (t3 ? (t14 + t17) : (t14 - t17))) : (t2 ? ((t66 - t68) + t90) : (t79 - t90));
     const uint32_t t92 = certmath_internal_clz64(t91);
-    const uint32_t t93 = certmath_internal_round(((uint32_t)((t91 << t92) >> 32) >> 1u), true, (((t4 ? (t8 - 126u) : t67) - t92) + 119u));
-    const uint32_t t94 = (x == 0x7f800000u) ? 0x7f800000u : ((t3 && (0x3ebc5ab1u < t0)) ? 0x7fc00000u : (t93 | (x & 0x80000000u)));
-    return (0x7f800000u < t0) ? 0x7fc00000u : (t1 ? x : t94);
+    const uint32_t t93 = certmath_internal_round(((uint32_t)((t91 << t92) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t4 ? ((uint32_t)((certmath_internal_uint)(t8) - UINT32_C(126))) : t67)) - t92))) + UINT32_C(119))));
+    const uint32_t t94 = (x == UINT32_C(0x7f800000)) ? UINT32_C(0x7f800000) : ((t3 && (UINT32_C(0x3ebc5ab1) < t0)) ? UINT32_C(0x7fc00000) : (t93 | (x & UINT32_C(0x80000000))));
+    return (UINT32_C(0x7f800000) < t0) ? UINT32_C(0x7fc00000) : (t1 ? x : t94);
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_bessel_i0_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_bessel_i0_bits
+#ifndef CERTMATH_INCLUDED_certmath_bessel_i0_bits
+#define CERTMATH_INCLUDED_certmath_bessel_i0_bits
 // Modified Bessel function of the first kind, order 0.
 CERTMATH_INTERNAL_FN uint32_t certmath_bessel_i0_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const bool t1 = t0 < 0x39800000u;
-    const bool t2 = t0 < 0x413504f4u;
-    const uint32_t t3 = t1 ? 0x39800000u : t0;
-    const uint32_t t4 = (t3 < 0x413504f3u) ? t3 : 0x413504f3u;
-    const uint32_t t5 = t4 >> 23u;
-    const uint32_t t6 = (t4 & 0x7fffffu) | 0x800000u;
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const bool t1 = t0 < UINT32_C(0x39800000);
+    const bool t2 = t0 < UINT32_C(0x413504f4);
+    const uint32_t t3 = t1 ? UINT32_C(0x39800000) : t0;
+    const uint32_t t4 = (t3 < UINT32_C(0x413504f3)) ? t3 : UINT32_C(0x413504f3);
+    const uint32_t t5 = t4 >> UINT32_C(23);
+    const uint32_t t6 = (t4 & UINT32_C(0x7fffff)) | UINT32_C(0x800000);
     const uint64_t t7 = (uint64_t)(t6) * t6;
-    const uint64_t t8 = (t5 < 130u) ? ((t7 << 16u) >> (259u - (((t5 < 129u) ? t5 : 129u) << 1u))) : (t7 << 17u);
+    const uint64_t t8 = (t5 < UINT32_C(130)) ? ((t7 << UINT32_C(16)) >> ((uint32_t)((certmath_internal_uint)(UINT32_C(259)) - ((uint32_t)((certmath_internal_uint)(((t5 < UINT32_C(129)) ? t5 : UINT32_C(129))) << UINT32_C(1)))))) : (t7 << UINT32_C(17));
     const uint32_t t9 = certmath_internal_clz64(t8);
-    const bool t10 = !((uint32_t)(t8 >> 32) < 0x80000000u);
-    const uint32_t t11 = t2 ? 0x413504f4u : t0;
-    const uint32_t t12 = (t11 < 0x42b7cd31u) ? t11 : 0x42b7cd31u;
-    const bool t13 = t12 < 0x800000u;
-    const uint32_t t14 = certmath_internal_clz((t13 ? (t12 | 1u) : 0x800000u)) - 8u;
-    const uint32_t t15 = t12 >> 23u;
-    const uint32_t t16 = ((t15 + (t13 ? 1u : 0u)) - t14) + 151u;
-    const uint64_t t17 = ((uint64_t)(0u) << 32 | (((t12 << t14) & 0x7fffffu) | 0x800000u)) << ((t16 & 1u) + 39u);
+    const bool t10 = !((uint32_t)(t8 >> 32) < UINT32_C(0x80000000));
+    const uint32_t t11 = t2 ? UINT32_C(0x413504f4) : t0;
+    const uint32_t t12 = (t11 < UINT32_C(0x42b7cd31)) ? t11 : UINT32_C(0x42b7cd31);
+    const bool t13 = t12 < UINT32_C(0x800000);
+    const uint32_t t14 = (uint32_t)((certmath_internal_uint)(certmath_internal_clz((t13 ? (t12 | UINT32_C(1)) : UINT32_C(0x800000)))) - UINT32_C(8));
+    const uint32_t t15 = t12 >> UINT32_C(23);
+    const uint32_t t16 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t15) + (t13 ? UINT32_C(1) : UINT32_C(0))))) - t14))) + UINT32_C(151));
+    const uint64_t t17 = ((uint64_t)(UINT32_C(0)) << 32 | ((((uint32_t)((certmath_internal_uint)(t12) << t14)) & UINT32_C(0x7fffff)) | UINT32_C(0x800000))) << ((uint32_t)((certmath_internal_uint)((t16 & UINT32_C(1))) + UINT32_C(39)));
     const uint64_t t18 = certmath_internal_inverse_root(t17);
-    const uint32_t t19 = (t16 >> 1u) - 139u;
-    const uint64_t t20 = certmath_internal_mulhi(t18, t18) >> (t19 << 1u);
+    const uint32_t t19 = (uint32_t)((certmath_internal_uint)((t16 >> UINT32_C(1))) - UINT32_C(139));
+    const uint64_t t20 = certmath_internal_mulhi(t18, t18) >> ((uint32_t)((certmath_internal_uint)(t19) << UINT32_C(1)));
     const bool t21 = !(t20 < 0xcbfdd1cf4fb9176ull);
     const bool t22 = !t2;
-    const uint64_t t23 = t8 << 1u;
-    const uint64_t t24 = t2 ? (t10 ? t23 : (0ull - t23)) : (certmath_internal_mulhi(((t21 ? (t20 - 0xcbfdd1cf4fb9176ull) : (0xcbfdd1cf4fb9176ull - t20)) << 4u), 0xcd7b21d6cf207422ull) << 1u);
+    const uint64_t t23 = t8 << UINT32_C(1);
+    const uint64_t t24 = t2 ? (t10 ? t23 : (0ull - t23)) : (certmath_internal_mulhi(((t21 ? (t20 - 0xcbfdd1cf4fb9176ull) : (0xcbfdd1cf4fb9176ull - t20)) << UINT32_C(4)), 0xcd7b21d6cf207422ull) << UINT32_C(1));
     const uint64_t t25 = certmath_internal_mulhi(t24, t24);
     const uint32_t t26 = (uint32_t)(t25 >> 32);
-    const uint32_t t27 = t22 ? 0x19cbe8u : 0u;
-    const uint32_t t28 = ((t22 ? 0xff40ca48u : 0x2fbfu) + (uint32_t)(((uint64_t)(t26) * t27) >> 32)) - ((t27 < 0x80000000u) ? 0u : t26);
-    const uint32_t t29 = ((t22 ? 0x29e74c4u : 0x5b4223u) + (uint32_t)(((uint64_t)(t26) * t28) >> 32)) - ((t28 < 0x80000000u) ? 0u : t26);
-    const uint32_t t30 = (t22 ? 0xfb57f75bu : 0x70f02703u) + (uint32_t)(((uint64_t)(t26) * t29) >> 32);
-    const uint64_t t31 = (((certmath_internal_mulhi32(t25, t30) - ((t30 < 0x80000000u) ? 0ull : t25)) + 0x8000000000000000ull) >> 32u) - 0x80000000ull;
+    const uint32_t t27 = t22 ? UINT32_C(0x19cbe8) : UINT32_C(0);
+    const uint32_t t28 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t22 ? UINT32_C(0xff40ca48) : UINT32_C(0x2fbf))) + (uint32_t)(((uint64_t)(t26) * t27) >> 32)))) - ((t27 < UINT32_C(0x80000000)) ? UINT32_C(0) : t26));
+    const uint32_t t29 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t22 ? UINT32_C(0x29e74c4) : UINT32_C(0x5b4223))) + (uint32_t)(((uint64_t)(t26) * t28) >> 32)))) - ((t28 < UINT32_C(0x80000000)) ? UINT32_C(0) : t26));
+    const uint32_t t30 = (uint32_t)((certmath_internal_uint)((t22 ? UINT32_C(0xfb57f75b) : UINT32_C(0x70f02703))) + (uint32_t)(((uint64_t)(t26) * t29) >> 32));
+    const uint64_t t31 = (((certmath_internal_mulhi32(t25, t30) - ((t30 < UINT32_C(0x80000000)) ? 0ull : t25)) + 0x8000000000000000ull) >> UINT32_C(32)) - 0x80000000ull;
     const uint64_t t32 = (t22 ? 0xfffffffffbac89c0ull : 0x5531d8aeacull) + t31;
-    const uint64_t t33 = (t22 ? 0x209c7f32ull : 0x2497ccde65b4ull) + (certmath_internal_mulhi(t25, t32) - (((uint32_t)(t32 >> 32) < 0x80000000u) ? 0ull : t25));
+    const uint64_t t33 = (t22 ? 0x209c7f32ull : 0x2497ccde65b4ull) + (certmath_internal_mulhi(t25, t32) - (((uint32_t)(t32 >> 32) < UINT32_C(0x80000000)) ? 0ull : t25));
     const uint64_t t34 = certmath_internal_mulhi(t25, ((t22 ? 0xcf59a3cf9ull : 0xd6cae8f92162ccull) + certmath_internal_mulhi(t25, ((t22 ? 0xbaf7c340ull : 0x82db1dbd4b9dcull) + certmath_internal_mulhi(t25, t33)))));
     const uint64_t t35 = (t22 ? 0x66c8a8c2256a3f0cull : 0x6aa41a78d413e73ull) + certmath_internal_mulhi(t25, ((t22 ? 0x34cd3f231eeabull : 0x169f5a568dba77fbull) + certmath_internal_mulhi(t25, ((t22 ? 0x319c2b41558ull : 0x85dd33fcbc325b3ull) + t34))));
-    const uint32_t t36 = (t22 ? 0xfbdb3aafu : 0x4550d3u) + (uint32_t)(((uint64_t)(t26) * (t22 ? 0x196021u : 0x1d89u)) >> 32);
-    const uint32_t t37 = ((t22 ? 0x24c815fcu : 0x6b9cadefu) + (uint32_t)(((uint64_t)(t26) * t36) >> 32)) - ((t36 < 0x80000000u) ? 0u : t26);
-    const uint64_t t38 = (t22 ? 0xfffffffff626fd51ull : 0x68c117490ull) + (((certmath_internal_mulhi32(t25, t37) + 0x8000000000000000ull) >> 36u) - 0x8000000ull);
-    const uint64_t t39 = (t22 ? 0xacfab30ull : 0x3c35212abdeull) + (certmath_internal_mulhi(t25, t38) - (((uint32_t)(t38 >> 32) < 0x80000000u) ? 0ull : t25));
-    const uint64_t t40 = (t22 ? 0x47aeeb79ull : 0x12e638d765d1cull) + (certmath_internal_mulhi(t25, t39) - (((uint32_t)(t39 >> 32) < 0x80000000u) ? 0ull : t25));
+    const uint32_t t36 = (uint32_t)((certmath_internal_uint)((t22 ? UINT32_C(0xfbdb3aaf) : UINT32_C(0x4550d3))) + (uint32_t)(((uint64_t)(t26) * (t22 ? UINT32_C(0x196021) : UINT32_C(0x1d89))) >> 32));
+    const uint32_t t37 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t22 ? UINT32_C(0x24c815fc) : UINT32_C(0x6b9cadef))) + (uint32_t)(((uint64_t)(t26) * t36) >> 32)))) - ((t36 < UINT32_C(0x80000000)) ? UINT32_C(0) : t26));
+    const uint64_t t38 = (t22 ? 0xfffffffff626fd51ull : 0x68c117490ull) + (((certmath_internal_mulhi32(t25, t37) + 0x8000000000000000ull) >> UINT32_C(36)) - 0x8000000ull);
+    const uint64_t t39 = (t22 ? 0xacfab30ull : 0x3c35212abdeull) + (certmath_internal_mulhi(t25, t38) - (((uint32_t)(t38 >> 32) < UINT32_C(0x80000000)) ? 0ull : t25));
+    const uint64_t t40 = (t22 ? 0x47aeeb79ull : 0x12e638d765d1cull) + (certmath_internal_mulhi(t25, t39) - (((uint32_t)(t39 >> 32) < UINT32_C(0x80000000)) ? 0ull : t25));
     const uint64_t t41 = certmath_internal_mulhi(t25, ((t22 ? 0x56a0bd58c8ull : 0x309cc059c35e8ecull) + certmath_internal_mulhi(t25, ((t22 ? 0x29f93ddc0ull : 0x2ea74065543122ull) + certmath_internal_mulhi(t25, t40)))));
     const uint64_t t42 = (t22 ? 0x86fca7375ae9d1ull : 0x1253b6b6b91f3d99ull) + certmath_internal_mulhi(t25, ((t22 ? 0x28beb02125cbull : 0x10b9309bfeb5af18ull) + t41));
-    const uint64_t t43 = certmath_internal_mulhi(t24, t42) - (((uint32_t)(t42 >> 32) < 0x80000000u) ? 0ull : t24);
+    const uint64_t t43 = certmath_internal_mulhi(t24, t42) - (((uint32_t)(t42 >> 32) < UINT32_C(0x80000000)) ? 0ull : t24);
     const uint64_t t44 = (t2 ? t10 : t21) ? (t35 + t43) : (t35 - t43);
-    const uint32_t t45 = (t9 < 14u) ? (15u - t9) : 1u;
-    const uint32_t t46 = (t45 + t9) - 14u;
-    const uint64_t t47 = (certmath_internal_mulhi((t8 << t9), t44) >> ((t46 < 63u) ? t46 : 63u)) + (0x8000000000000000ull >> t45);
-    const uint32_t t48 = (t12 & 0x7fffffu) | 0x800000u;
-    const uint64_t t49 = ((uint64_t)(t48) * 0x5c17f0bbu) + ((uint64_t)(0u) << 32 | (uint32_t)(((uint64_t)(t48) * 0xbe87fed0u) >> 32));
-    const uint64_t t50 = ((uint64_t)(t48) * 0xb8aa3b29u) + ((uint64_t)(0u) << 32 | (uint32_t)(t49 >> 32));
-    const uint32_t t51 = 149u - t15;
-    const uint64_t t52 = (uint64_t)(0u) << 32 | (uint32_t)(t50 >> 32);
-    const uint64_t t53 = (((uint64_t)((uint32_t)(t50)) << 32 | (uint32_t)(t49)) >> t51) | (t52 << (64u - t51));
+    const uint32_t t45 = (t9 < UINT32_C(14)) ? ((uint32_t)((certmath_internal_uint)(UINT32_C(15)) - t9)) : UINT32_C(1);
+    const uint32_t t46 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t45) + t9))) - UINT32_C(14));
+    const uint64_t t47 = (certmath_internal_mulhi((t8 << t9), t44) >> ((t46 < UINT32_C(63)) ? t46 : UINT32_C(63))) + (0x8000000000000000ull >> t45);
+    const uint32_t t48 = (t12 & UINT32_C(0x7fffff)) | UINT32_C(0x800000);
+    const uint64_t t49 = ((uint64_t)(t48) * UINT32_C(0x5c17f0bb)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(((uint64_t)(t48) * UINT32_C(0xbe87fed0)) >> 32));
+    const uint64_t t50 = ((uint64_t)(t48) * UINT32_C(0xb8aa3b29)) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t49 >> 32));
+    const uint32_t t51 = (uint32_t)((certmath_internal_uint)(UINT32_C(149)) - t15);
+    const uint64_t t52 = (uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t50 >> 32);
+    const uint64_t t53 = (((uint64_t)((uint32_t)(t50)) << 32 | (uint32_t)(t49)) >> t51) | (t52 << ((uint32_t)((certmath_internal_uint)(UINT32_C(64)) - t51)));
     const uint64_t t54 = t2 ? t47 : certmath_internal_mulhi(certmath_internal_mulhi(certmath_internal_pow2(t53), t44), t18);
     const uint32_t t55 = certmath_internal_clz64(t54);
-    const uint32_t t56 = certmath_internal_round(((uint32_t)((t54 << t55) >> 32) >> 1u), true, (((t2 ? t45 : ((uint32_t)((t52 >> t51)) - t19)) - t55) + 119u));
-    return (0x7f800000u < t0) ? 0x7fc00000u : (t1 ? 0x3f800000u : (!(t0 < 0x42b7cd32u) ? 0x7f800000u : t56));
+    const uint32_t t56 = certmath_internal_round(((uint32_t)((t54 << t55) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t2 ? t45 : ((uint32_t)((certmath_internal_uint)((uint32_t)((t52 >> t51))) - t19)))) - t55))) + UINT32_C(119))));
+    return (UINT32_C(0x7f800000) < t0) ? UINT32_C(0x7fc00000) : (t1 ? UINT32_C(0x3f800000) : (!(t0 < UINT32_C(0x42b7cd32)) ? UINT32_C(0x7f800000) : t56));
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_bessel_j0_bits
-#define CERTMATH_INTERNAL_HAVE_certmath_bessel_j0_bits
+#ifndef CERTMATH_INCLUDED_certmath_bessel_j0_bits
+#define CERTMATH_INCLUDED_certmath_bessel_j0_bits
 // Bessel function of the first kind, order 0, for every x.
 CERTMATH_INTERNAL_FN uint32_t certmath_bessel_j0_bits(uint32_t x) {
-    const uint32_t t0 = x & 0x7fffffffu;
-    const bool t1 = t0 < 0x39800000u;
-    const bool t2 = t0 < 0x413504f4u;
-    const uint32_t t3 = t1 ? 0x39800000u : t0;
-    const uint32_t t4 = (t3 < 0x413504f3u) ? t3 : 0x413504f3u;
-    const uint32_t t5 = t4 >> 23u;
-    const uint32_t t6 = (t4 & 0x7fffffu) | 0x800000u;
+    const uint32_t t0 = x & UINT32_C(0x7fffffff);
+    const bool t1 = t0 < UINT32_C(0x39800000);
+    const bool t2 = t0 < UINT32_C(0x413504f4);
+    const uint32_t t3 = t1 ? UINT32_C(0x39800000) : t0;
+    const uint32_t t4 = (t3 < UINT32_C(0x413504f3)) ? t3 : UINT32_C(0x413504f3);
+    const uint32_t t5 = t4 >> UINT32_C(23);
+    const uint32_t t6 = (t4 & UINT32_C(0x7fffff)) | UINT32_C(0x800000);
     const uint64_t t7 = (uint64_t)(t6) * t6;
-    const uint64_t t8 = (t5 < 130u) ? ((t7 << 16u) >> (259u - (((t5 < 129u) ? t5 : 129u) << 1u))) : (t7 << 17u);
-    const bool t9 = !((uint32_t)(t8 >> 32) < 0x80000000u);
+    const uint64_t t8 = (t5 < UINT32_C(130)) ? ((t7 << UINT32_C(16)) >> ((uint32_t)((certmath_internal_uint)(UINT32_C(259)) - ((uint32_t)((certmath_internal_uint)(((t5 < UINT32_C(129)) ? t5 : UINT32_C(129))) << UINT32_C(1)))))) : (t7 << UINT32_C(17));
+    const bool t9 = !((uint32_t)(t8 >> 32) < UINT32_C(0x80000000));
     const bool t10 = !t2;
-    const uint64_t t11 = t8 << 1u;
+    const uint64_t t11 = t8 << UINT32_C(1);
     const uint64_t t12 = t9 ? t11 : (0ull - t11);
-    const uint32_t t13 = t2 ? 0x413504f4u : t0;
-    const uint32_t t14 = (t13 < 0x7f7fffffu) ? t13 : 0x7f7fffffu;
-    const bool t15 = t14 < 0x800000u;
-    const uint32_t t16 = certmath_internal_clz((t15 ? (t14 | 1u) : 0x800000u)) - 8u;
-    const uint32_t t17 = (((t14 >> 23u) + (t15 ? 1u : 0u)) - t16) + 151u;
-    const uint32_t t18 = (t17 >> 1u) - 139u;
-    const uint64_t t19 = ((uint64_t)(0u) << 32 | (((t14 << t16) & 0x7fffffu) | 0x800000u)) << ((t17 & 1u) + 39u);
+    const uint32_t t13 = t2 ? UINT32_C(0x413504f4) : t0;
+    const uint32_t t14 = (t13 < UINT32_C(0x7f7fffff)) ? t13 : UINT32_C(0x7f7fffff);
+    const bool t15 = t14 < UINT32_C(0x800000);
+    const uint32_t t16 = (uint32_t)((certmath_internal_uint)(certmath_internal_clz((t15 ? (t14 | UINT32_C(1)) : UINT32_C(0x800000)))) - UINT32_C(8));
+    const uint32_t t17 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t14 >> UINT32_C(23))) + (t15 ? UINT32_C(1) : UINT32_C(0))))) - t16))) + UINT32_C(151));
+    const uint32_t t18 = (uint32_t)((certmath_internal_uint)((t17 >> UINT32_C(1))) - UINT32_C(139));
+    const uint64_t t19 = ((uint64_t)(UINT32_C(0)) << 32 | ((((uint32_t)((certmath_internal_uint)(t14) << t16)) & UINT32_C(0x7fffff)) | UINT32_C(0x800000))) << ((uint32_t)((certmath_internal_uint)((t17 & UINT32_C(1))) + UINT32_C(39)));
     const uint64_t t20 = certmath_internal_inverse_root(t19);
     const uint64_t t21 = certmath_internal_mulhi(t20, t20);
     const uint64_t t22 = certmath_internal_mulhi(t21, t21);
-    const uint32_t t23 = (t18 << 2u) - 7u;
-    const uint64_t t24 = t2 ? certmath_internal_mulhi(t12, t12) : ((t18 < 2u) ? (t22 << 3u) : (t22 >> ((t23 < 63u) ? t23 : 63u)));
+    const uint32_t t23 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t18) << UINT32_C(2)))) - UINT32_C(7));
+    const uint64_t t24 = t2 ? certmath_internal_mulhi(t12, t12) : ((t18 < UINT32_C(2)) ? (t22 << UINT32_C(3)) : (t22 >> ((t23 < UINT32_C(63)) ? t23 : UINT32_C(63))));
     const uint32_t t25 = (uint32_t)(t24 >> 32);
-    const uint32_t t26 = t10 ? 0x854dda5u : 0u;
-    const uint32_t t27 = ((t10 ? 0xbc929f56u : 0u) + (uint32_t)(((uint64_t)(t25) * t26) >> 32)) - ((t26 < 0x80000000u) ? 0u : t25);
-    const uint64_t t28 = (((certmath_internal_mulhi32(t24, t27) - ((t27 < 0x80000000u) ? 0ull : t24)) + 0x8000000000000000ull) >> 32u) - 0x80000000ull;
+    const uint32_t t26 = t10 ? UINT32_C(0x854dda5) : UINT32_C(0);
+    const uint32_t t27 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t10 ? UINT32_C(0xbc929f56) : UINT32_C(0))) + (uint32_t)(((uint64_t)(t25) * t26) >> 32)))) - ((t26 < UINT32_C(0x80000000)) ? UINT32_C(0) : t25));
+    const uint64_t t28 = (((certmath_internal_mulhi32(t24, t27) - ((t27 < UINT32_C(0x80000000)) ? 0ull : t24)) + 0x8000000000000000ull) >> UINT32_C(32)) - 0x80000000ull;
     const uint64_t t29 = (t10 ? 0xfffffffd2a1320fdull : 0x6b1c1e2ull) + certmath_internal_mulhi(t24, ((t10 ? 0x10ad6802eull : 0x354abull) + t28));
-    const uint64_t t30 = (t10 ? 0x689bd2ba9ull : 0x898cc86bdull) + (certmath_internal_mulhi(t24, t29) - (((uint32_t)(t29 >> 32) < 0x80000000u) ? 0ull : t24));
+    const uint64_t t30 = (t10 ? 0x689bd2ba9ull : 0x898cc86bdull) + (certmath_internal_mulhi(t24, t29) - (((uint32_t)(t29 >> 32) < UINT32_C(0x80000000)) ? 0ull : t24));
     const uint64_t t31 = (t10 ? 0xfffffff087bfcee5ull : 0x694f0f1c51bull) + certmath_internal_mulhi(t24, t30);
-    const uint64_t t32 = (t10 ? 0x2c3c486b43ull : 0x2c2e769e0a4caull) + (certmath_internal_mulhi(t24, t31) - (((uint32_t)(t31 >> 32) < 0x80000000u) ? 0ull : t24));
+    const uint64_t t32 = (t10 ? 0x2c3c486b43ull : 0x2c2e769e0a4caull) + (certmath_internal_mulhi(t24, t31) - (((uint32_t)(t31 >> 32) < UINT32_C(0x80000000)) ? 0ull : t24));
     const uint64_t t33 = (t10 ? 0xffffff5586bc90f4ull : 0x8fd852cfa42e6full) + certmath_internal_mulhi(t24, t32);
-    const uint64_t t34 = (t10 ? 0x3bc75891f5dull : 0xb9f5bf381897b2cull) + (certmath_internal_mulhi(t24, t33) - (((uint32_t)(t33 >> 32) < 0x80000000u) ? 0ull : t24));
+    const uint64_t t34 = (t10 ? 0x3bc75891f5dull : 0xb9f5bf381897b2cull) + (certmath_internal_mulhi(t24, t33) - (((uint32_t)(t33 >> 32) < UINT32_C(0x80000000)) ? 0ull : t24));
     const uint64_t t35 = (t10 ? 0xffffdea12d45aca3ull : 0x3d742d5d16a5398full) + certmath_internal_mulhi(t24, t34);
-    const uint64_t t36 = (t10 ? 0x222797319c710ull : 0xdc09ba13c279ec73ull) + (certmath_internal_mulhi(t24, t35) - (((uint32_t)(t35 >> 32) < 0x80000000u) ? 0ull : t24));
-    const uint64_t t37 = (t10 ? 0xffab1e0b8be1eb3bull : 0xe312f9800f507712ull) + (certmath_internal_mulhi(t24, t36) - (((uint32_t)(t36 >> 32) < 0x80000000u) ? 0ull : t24));
-    const uint64_t t38 = (t10 ? 0x517cc1b727220a92ull : 0x57e29d55f9c094bull) + (certmath_internal_mulhi(t24, t37) - (((uint32_t)(t37 >> 32) < 0x80000000u) ? 0ull : t24));
-    const uint32_t t39 = t10 ? 0xfd7dd166u : 0u;
-    const uint32_t t40 = ((t10 ? 0x14038164u : 0u) + (uint32_t)(((uint64_t)(t25) * t39) >> 32)) - ((t39 < 0x80000000u) ? 0u : t25);
-    const uint32_t t41 = ((t10 ? 0xaee35289u : 0xfd7f3aacu) + (uint32_t)(((uint64_t)(t25) * t40) >> 32)) - ((t40 < 0x80000000u) ? 0u : t25);
-    const uint64_t t42 = (t10 ? 0x1e6aec33ull : 0xffffffff7f12ea08ull) + ((((certmath_internal_mulhi32(t24, t41) - t24) + 0x8000000000000000ull) >> 35u) - 0x10000000ull);
-    const uint64_t t43 = (t10 ? 0xffffffffa8e67c69ull : 0xffffff7f030e4c73ull) + (certmath_internal_mulhi(t24, t42) - (((uint32_t)(t42 >> 32) < 0x80000000u) ? 0ull : t24));
+    const uint64_t t36 = (t10 ? 0x222797319c710ull : 0xdc09ba13c279ec73ull) + (certmath_internal_mulhi(t24, t35) - (((uint32_t)(t35 >> 32) < UINT32_C(0x80000000)) ? 0ull : t24));
+    const uint64_t t37 = (t10 ? 0xffab1e0b8be1eb3bull : 0xe312f9800f507712ull) + (certmath_internal_mulhi(t24, t36) - (((uint32_t)(t36 >> 32) < UINT32_C(0x80000000)) ? 0ull : t24));
+    const uint64_t t38 = (t10 ? 0x517cc1b727220a92ull : 0x57e29d55f9c094bull) + (certmath_internal_mulhi(t24, t37) - (((uint32_t)(t37 >> 32) < UINT32_C(0x80000000)) ? 0ull : t24));
+    const uint32_t t39 = t10 ? UINT32_C(0xfd7dd166) : UINT32_C(0);
+    const uint32_t t40 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t10 ? UINT32_C(0x14038164) : UINT32_C(0))) + (uint32_t)(((uint64_t)(t25) * t39) >> 32)))) - ((t39 < UINT32_C(0x80000000)) ? UINT32_C(0) : t25));
+    const uint32_t t41 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t10 ? UINT32_C(0xaee35289) : UINT32_C(0xfd7f3aac))) + (uint32_t)(((uint64_t)(t25) * t40) >> 32)))) - ((t40 < UINT32_C(0x80000000)) ? UINT32_C(0) : t25));
+    const uint64_t t42 = (t10 ? 0x1e6aec33ull : 0xffffffff7f12ea08ull) + ((((certmath_internal_mulhi32(t24, t41) - t24) + 0x8000000000000000ull) >> UINT32_C(35)) - 0x10000000ull);
+    const uint64_t t43 = (t10 ? 0xffffffffa8e67c69ull : 0xffffff7f030e4c73ull) + (certmath_internal_mulhi(t24, t42) - (((uint32_t)(t42 >> 32) < UINT32_C(0x80000000)) ? 0ull : t24));
     const uint64_t t44 = (t10 ? 0x126a349eaull : 0xffffb5fc703b1075ull) + (certmath_internal_mulhi(t24, t43) - t24);
-    const uint64_t t45 = (t10 ? 0xfffffffaabd2f7dcull : 0xffe9f78000e7dabfull) + (certmath_internal_mulhi(t24, t44) - (((uint32_t)(t44 >> 32) < 0x80000000u) ? 0ull : t24));
+    const uint64_t t45 = (t10 ? 0xfffffffaabd2f7dcull : 0xffe9f78000e7dabfull) + (certmath_internal_mulhi(t24, t44) - (((uint32_t)(t44 >> 32) < UINT32_C(0x80000000)) ? 0ull : t24));
     const uint64_t t46 = (t10 ? 0x25551c5c31ull : 0xfd14726a67ff37e4ull) + (certmath_internal_mulhi(t24, t45) - t24);
-    const uint64_t t47 = (t10 ? 0xfffffe4479d76759ull : 0xdea68d5325de85c5ull) + (certmath_internal_mulhi(t24, t46) - (((uint32_t)(t46 >> 32) < 0x80000000u) ? 0ull : t24));
+    const uint64_t t47 = (t10 ? 0xfffffe4479d76759ull : 0xdea68d5325de85c5ull) + (certmath_internal_mulhi(t24, t46) - (((uint32_t)(t46 >> 32) < UINT32_C(0x80000000)) ? 0ull : t24));
     const uint64_t t48 = (t10 ? 0x2a49b29dc305ull : 0xcd4566f449a405dbull) + (certmath_internal_mulhi(t24, t47) - t24);
-    const uint64_t t49 = (t10 ? 0xfff33bdd6615e544ull : 0x635f853ae1790d74ull) + (certmath_internal_mulhi(t24, t48) - (((uint32_t)(t48 >> 32) < 0x80000000u) ? 0ull : t24));
-    const uint64_t t50 = (t10 ? 0x662114cf50d94234ull : 0xe1f76fa9e79e7d2cull) + (certmath_internal_mulhi(t24, t49) - (((uint32_t)(t49 >> 32) < 0x80000000u) ? 0ull : t24));
-    const uint64_t t51 = certmath_internal_mulhi(t12, t50) - (((uint32_t)(t50 >> 32) < 0x80000000u) ? 0ull : t12);
+    const uint64_t t49 = (t10 ? 0xfff33bdd6615e544ull : 0x635f853ae1790d74ull) + (certmath_internal_mulhi(t24, t48) - (((uint32_t)(t48 >> 32) < UINT32_C(0x80000000)) ? 0ull : t24));
+    const uint64_t t50 = (t10 ? 0x662114cf50d94234ull : 0xe1f76fa9e79e7d2cull) + (certmath_internal_mulhi(t24, t49) - (((uint32_t)(t49 >> 32) < UINT32_C(0x80000000)) ? 0ull : t24));
+    const uint64_t t51 = certmath_internal_mulhi(t12, t50) - (((uint32_t)(t50 >> 32) < UINT32_C(0x80000000)) ? 0ull : t12);
     const uint64_t t52 = t9 ? (t38 + t51) : (t38 - t51);
-    const bool t53 = !((uint32_t)(t52 >> 32) < 0x80000000u);
-    const uint32_t t54 = (t14 < 0x39800000u) ? 0x39800000u : t14;
-    const uint32_t t55 = (t54 < 0x7f7fffffu) ? t54 : 0x7f7fffffu;
-    const uint32_t t56 = (t55 & 0x7fffffu) | 0x800000u;
-    const uint32_t t57 = (t55 >> 23u) - 115u;
-    const uint32_t t58 = t57 >> 5u;
-    const uint32_t t59 = CERTMATH_INTERNAL_TWO_OVER_PI[(t58 + 1u)];
-    const uint32_t t60 = t57 & 31u;
-    const uint32_t t61 = CERTMATH_INTERNAL_TWO_OVER_PI[(t58 + 2u)];
-    const uint32_t t62 = 31u - t60;
-    const uint32_t t63 = CERTMATH_INTERNAL_TWO_OVER_PI[(t58 + 3u)];
-    const uint64_t t64 = (uint64_t)(t56) * ((t63 << t60) | ((CERTMATH_INTERNAL_TWO_OVER_PI[(t58 + 4u)] >> 1u) >> t62));
-    const uint64_t t65 = ((uint64_t)(t56) * ((t61 << t60) | ((t63 >> 1u) >> t62))) + ((uint64_t)(0u) << 32 | (uint32_t)(t64 >> 32));
-    const uint64_t t66 = ((uint64_t)(t56) * ((t59 << t60) | ((t61 >> 1u) >> t62))) + ((uint64_t)(0u) << 32 | (uint32_t)(t65 >> 32));
-    const uint32_t t67 = (t56 * ((CERTMATH_INTERNAL_TWO_OVER_PI[t58] << t60) | ((t59 >> 1u) >> t62))) + (uint32_t)(t66 >> 32);
-    const uint32_t t68 = (t18 << 1u) + 2u;
-    const uint64_t t69 = certmath_internal_mulhi(t21, t38) >> ((t68 < 63u) ? t68 : 63u);
+    const bool t53 = !((uint32_t)(t52 >> 32) < UINT32_C(0x80000000));
+    const uint32_t t54 = (t14 < UINT32_C(0x39800000)) ? UINT32_C(0x39800000) : t14;
+    const uint32_t t55 = (t54 < UINT32_C(0x7f7fffff)) ? t54 : UINT32_C(0x7f7fffff);
+    const uint32_t t56 = (t55 & UINT32_C(0x7fffff)) | UINT32_C(0x800000);
+    const uint32_t t57 = (uint32_t)((certmath_internal_uint)((t55 >> UINT32_C(23))) - UINT32_C(115));
+    const uint32_t t58 = t57 >> UINT32_C(5);
+    const uint32_t t59 = CERTMATH_INTERNAL_TWO_OVER_PI[((uint32_t)((certmath_internal_uint)(t58) + UINT32_C(1)))];
+    const uint32_t t60 = t57 & UINT32_C(31);
+    const uint32_t t61 = CERTMATH_INTERNAL_TWO_OVER_PI[((uint32_t)((certmath_internal_uint)(t58) + UINT32_C(2)))];
+    const uint32_t t62 = (uint32_t)((certmath_internal_uint)(UINT32_C(31)) - t60);
+    const uint32_t t63 = CERTMATH_INTERNAL_TWO_OVER_PI[((uint32_t)((certmath_internal_uint)(t58) + UINT32_C(3)))];
+    const uint64_t t64 = (uint64_t)(t56) * (((uint32_t)((certmath_internal_uint)(t63) << t60)) | ((CERTMATH_INTERNAL_TWO_OVER_PI[((uint32_t)((certmath_internal_uint)(t58) + UINT32_C(4)))] >> UINT32_C(1)) >> t62));
+    const uint64_t t65 = ((uint64_t)(t56) * (((uint32_t)((certmath_internal_uint)(t61) << t60)) | ((t63 >> UINT32_C(1)) >> t62))) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t64 >> 32));
+    const uint64_t t66 = ((uint64_t)(t56) * (((uint32_t)((certmath_internal_uint)(t59) << t60)) | ((t61 >> UINT32_C(1)) >> t62))) + ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)(t65 >> 32));
+    const uint32_t t67 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t56) * (((uint32_t)((certmath_internal_uint)(CERTMATH_INTERNAL_TWO_OVER_PI[t58]) << t60)) | ((t59 >> UINT32_C(1)) >> t62))))) + (uint32_t)(t66 >> 32));
+    const uint32_t t68 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(t18) << UINT32_C(1)))) + UINT32_C(2));
+    const uint64_t t69 = certmath_internal_mulhi(t21, t38) >> ((t68 < UINT32_C(63)) ? t68 : UINT32_C(63));
     const uint32_t t70 = (uint32_t)(t65);
-    const uint32_t t71 = (uint32_t)(t69) << 30u;
-    const uint64_t t72 = ((((uint64_t)(t67) << 32 | (uint32_t)(t66)) - 0x2000000000000000ull) - (t69 >> 2u)) - ((uint64_t)(0u) << 32 | ((t70 < t71) ? 1u : 0u));
+    const uint32_t t71 = (uint32_t)((certmath_internal_uint)((uint32_t)(t69)) << UINT32_C(30));
+    const uint64_t t72 = ((((uint64_t)(t67) << 32 | (uint32_t)(t66)) - 0x2000000000000000ull) - (t69 >> UINT32_C(2))) - ((uint64_t)(UINT32_C(0)) << 32 | ((t70 < t71) ? UINT32_C(1) : UINT32_C(0)));
     const uint32_t t73 = (uint32_t)(t72 >> 32);
-    const bool t74 = !((t73 & 0x20000000u) == 0u);
-    const uint32_t t75 = ((t73 >> 30u) + (t74 ? 1u : 0u)) + 1u;
-    const bool t76 = (t75 & 1u) == 0u;
+    const bool t74 = !((t73 & UINT32_C(0x20000000)) == UINT32_C(0));
+    const uint32_t t75 = (uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t73 >> UINT32_C(30))) + (t74 ? UINT32_C(1) : UINT32_C(0))))) + UINT32_C(1));
+    const bool t76 = (t75 & UINT32_C(1)) == UINT32_C(0);
     const bool t77 = !t76;
     const uint32_t t78 = (uint32_t)(t72);
-    const uint32_t t79 = t70 - t71;
-    const uint32_t t80 = t74 ? 0xffffffffu : 0u;
-    const uint64_t t81 = (uint64_t)((((t73 << 2u) | (t78 >> 30u)) ^ t80)) << 32 | (((t78 << 2u) | (t79 >> 30u)) ^ t80);
+    const uint32_t t79 = (uint32_t)((certmath_internal_uint)(t70) - t71);
+    const uint32_t t80 = t74 ? UINT32_C(0xffffffff) : UINT32_C(0);
+    const uint64_t t81 = (uint64_t)(((((uint32_t)((certmath_internal_uint)(t73) << UINT32_C(2))) | (t78 >> UINT32_C(30))) ^ t80)) << 32 | ((((uint32_t)((certmath_internal_uint)(t78) << UINT32_C(2))) | (t79 >> UINT32_C(30))) ^ t80);
     const uint64_t t82 = certmath_internal_mulhi(t81, t81);
     const uint32_t t83 = (uint32_t)(t82 >> 32);
-    const uint32_t t84 = (uint32_t)(((uint64_t)(t83) * ((t77 ? 0x90631u : 0xd576u) - (uint32_t)(((uint64_t)(t83) * (t77 ? 0x12a1u : 394u)) >> 32))) >> 32);
-    const uint64_t t85 = (uint64_t)(t83) * ((t77 ? 0xfce9c51cu : 0x1e8f434du) - (uint32_t)(((uint64_t)(t83) * ((t77 ? 0x36dc49fu : 0x5beb6eu) - t84)) >> 32));
-    const uint64_t t86 = certmath_internal_mulhi(t82, ((t77 ? 0x1e1f506891babbull : 0x541e0d21fb9e0ull) - certmath_internal_mulhi(t82, ((t77 ? 0xd368f9510254ull : 0x1e3074fde887ull) - (t85 >> 22u)))));
+    const uint32_t t84 = (uint32_t)(((uint64_t)(t83) * ((uint32_t)((certmath_internal_uint)((t77 ? UINT32_C(0x90631) : UINT32_C(0xd576))) - (uint32_t)(((uint64_t)(t83) * (t77 ? UINT32_C(0x12a1) : UINT32_C(394))) >> 32)))) >> 32);
+    const uint64_t t85 = (uint64_t)(t83) * ((uint32_t)((certmath_internal_uint)((t77 ? UINT32_C(0xfce9c51c) : UINT32_C(0x1e8f434d))) - (uint32_t)(((uint64_t)(t83) * ((uint32_t)((certmath_internal_uint)((t77 ? UINT32_C(0x36dc49f) : UINT32_C(0x5beb6e))) - t84))) >> 32)));
+    const uint64_t t86 = certmath_internal_mulhi(t82, ((t77 ? 0x1e1f506891babbull : 0x541e0d21fb9e0ull) - certmath_internal_mulhi(t82, ((t77 ? 0xd368f9510254ull : 0x1e3074fde887ull) - (t85 >> UINT32_C(22))))));
     const uint64_t t87 = (t77 ? 0x9de9e64df22ef2d2ull : 0x52aef39896f94afbull) - certmath_internal_mulhi(t82, ((t77 ? 0x20783e1036b58767ull : 0xa335e33bad570e9ull) - certmath_internal_mulhi(t82, ((t77 ? 0x2aba78fc797ff40ull : 0x9969667315ec2eull) - t86))));
     const uint64_t t88 = (t77 ? 0x8000000000000000ull : 0xc90fdaa22168c235ull) - certmath_internal_mulhi(t82, t87);
     const uint32_t t89 = certmath_internal_clz64((t81 | 1ull));
-    const uint64_t t90 = (t81 << t89) | ((uint64_t)(0u) << 32 | (uint32_t)((((uint64_t)(0u) << 32 | ((t79 << 2u) ^ t80)) << t89) >> 32));
+    const uint64_t t90 = (t81 << t89) | ((uint64_t)(UINT32_C(0)) << 32 | (uint32_t)((((uint64_t)(UINT32_C(0)) << 32 | (((uint32_t)((certmath_internal_uint)(t79) << UINT32_C(2))) ^ t80)) << t89) >> 32));
     const uint64_t t91 = t2 ? ((t53 ? (0ull - t52) : t52) | 1ull) : certmath_internal_mulhi(certmath_internal_mulhi((t77 ? t88 : certmath_internal_mulhi(t90, t88)), t50), t20);
     const uint32_t t92 = certmath_internal_clz64(t91);
-    const uint32_t t93 = certmath_internal_round(((uint32_t)((t91 << t92) >> 32) >> 1u), true, (((t2 ? 2u : ((1u - t18) - (t77 ? 0u : t89))) - t92) + 119u));
-    const uint32_t t94 = t2 ? (t53 ? 1u : 0u) : (((t75 >> 1u) ^ ((t74 && t76) ? 1u : 0u)) & 1u);
-    return (0x7f800000u < t0) ? 0x7fc00000u : ((t0 == 0x7f800000u) ? 0u : (t1 ? 0x3f800000u : (t93 | (t94 << 31u))));
+    const uint32_t t93 = certmath_internal_round(((uint32_t)((t91 << t92) >> 32) >> UINT32_C(1)), true, ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)((t2 ? UINT32_C(2) : ((uint32_t)((certmath_internal_uint)(((uint32_t)((certmath_internal_uint)(UINT32_C(1)) - t18))) - (t77 ? UINT32_C(0) : t89))))) - t92))) + UINT32_C(119))));
+    const uint32_t t94 = t2 ? (t53 ? UINT32_C(1) : UINT32_C(0)) : (((t75 >> UINT32_C(1)) ^ ((t74 && t76) ? UINT32_C(1) : UINT32_C(0))) & UINT32_C(1));
+    return (UINT32_C(0x7f800000) < t0) ? UINT32_C(0x7fc00000) : ((t0 == UINT32_C(0x7f800000)) ? UINT32_C(0) : (t1 ? UINT32_C(0x3f800000) : (t93 | ((uint32_t)((certmath_internal_uint)(t94) << UINT32_C(31))))));
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_exp
-#define CERTMATH_INTERNAL_HAVE_certmath_exp
+#ifndef CERTMATH_INCLUDED_certmath_exp
+#define CERTMATH_INCLUDED_certmath_exp
 CERTMATH_INTERNAL_FN float certmath_exp(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2051,8 +2075,8 @@ CERTMATH_INTERNAL_FN float certmath_exp(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_exp2
-#define CERTMATH_INTERNAL_HAVE_certmath_exp2
+#ifndef CERTMATH_INCLUDED_certmath_exp2
+#define CERTMATH_INCLUDED_certmath_exp2
 CERTMATH_INTERNAL_FN float certmath_exp2(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2062,8 +2086,8 @@ CERTMATH_INTERNAL_FN float certmath_exp2(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_exp10
-#define CERTMATH_INTERNAL_HAVE_certmath_exp10
+#ifndef CERTMATH_INCLUDED_certmath_exp10
+#define CERTMATH_INCLUDED_certmath_exp10
 CERTMATH_INTERNAL_FN float certmath_exp10(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2073,8 +2097,8 @@ CERTMATH_INTERNAL_FN float certmath_exp10(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_expm1
-#define CERTMATH_INTERNAL_HAVE_certmath_expm1
+#ifndef CERTMATH_INCLUDED_certmath_expm1
+#define CERTMATH_INCLUDED_certmath_expm1
 CERTMATH_INTERNAL_FN float certmath_expm1(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2084,8 +2108,8 @@ CERTMATH_INTERNAL_FN float certmath_expm1(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_log
-#define CERTMATH_INTERNAL_HAVE_certmath_log
+#ifndef CERTMATH_INCLUDED_certmath_log
+#define CERTMATH_INCLUDED_certmath_log
 CERTMATH_INTERNAL_FN float certmath_log(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2095,8 +2119,8 @@ CERTMATH_INTERNAL_FN float certmath_log(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_log2
-#define CERTMATH_INTERNAL_HAVE_certmath_log2
+#ifndef CERTMATH_INCLUDED_certmath_log2
+#define CERTMATH_INCLUDED_certmath_log2
 CERTMATH_INTERNAL_FN float certmath_log2(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2106,8 +2130,8 @@ CERTMATH_INTERNAL_FN float certmath_log2(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_log10
-#define CERTMATH_INTERNAL_HAVE_certmath_log10
+#ifndef CERTMATH_INCLUDED_certmath_log10
+#define CERTMATH_INCLUDED_certmath_log10
 CERTMATH_INTERNAL_FN float certmath_log10(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2117,8 +2141,8 @@ CERTMATH_INTERNAL_FN float certmath_log10(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_log1p
-#define CERTMATH_INTERNAL_HAVE_certmath_log1p
+#ifndef CERTMATH_INCLUDED_certmath_log1p
+#define CERTMATH_INCLUDED_certmath_log1p
 CERTMATH_INTERNAL_FN float certmath_log1p(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2128,8 +2152,8 @@ CERTMATH_INTERNAL_FN float certmath_log1p(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_sin
-#define CERTMATH_INTERNAL_HAVE_certmath_sin
+#ifndef CERTMATH_INCLUDED_certmath_sin
+#define CERTMATH_INCLUDED_certmath_sin
 CERTMATH_INTERNAL_FN float certmath_sin(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2139,8 +2163,8 @@ CERTMATH_INTERNAL_FN float certmath_sin(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_cos
-#define CERTMATH_INTERNAL_HAVE_certmath_cos
+#ifndef CERTMATH_INCLUDED_certmath_cos
+#define CERTMATH_INCLUDED_certmath_cos
 CERTMATH_INTERNAL_FN float certmath_cos(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2150,8 +2174,8 @@ CERTMATH_INTERNAL_FN float certmath_cos(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_tan
-#define CERTMATH_INTERNAL_HAVE_certmath_tan
+#ifndef CERTMATH_INCLUDED_certmath_tan
+#define CERTMATH_INCLUDED_certmath_tan
 CERTMATH_INTERNAL_FN float certmath_tan(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2161,8 +2185,8 @@ CERTMATH_INTERNAL_FN float certmath_tan(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_sinpi
-#define CERTMATH_INTERNAL_HAVE_certmath_sinpi
+#ifndef CERTMATH_INCLUDED_certmath_sinpi
+#define CERTMATH_INCLUDED_certmath_sinpi
 CERTMATH_INTERNAL_FN float certmath_sinpi(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2172,8 +2196,8 @@ CERTMATH_INTERNAL_FN float certmath_sinpi(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_cospi
-#define CERTMATH_INTERNAL_HAVE_certmath_cospi
+#ifndef CERTMATH_INCLUDED_certmath_cospi
+#define CERTMATH_INCLUDED_certmath_cospi
 CERTMATH_INTERNAL_FN float certmath_cospi(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2183,8 +2207,8 @@ CERTMATH_INTERNAL_FN float certmath_cospi(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_asin
-#define CERTMATH_INTERNAL_HAVE_certmath_asin
+#ifndef CERTMATH_INCLUDED_certmath_asin
+#define CERTMATH_INCLUDED_certmath_asin
 CERTMATH_INTERNAL_FN float certmath_asin(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2194,8 +2218,8 @@ CERTMATH_INTERNAL_FN float certmath_asin(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_acos
-#define CERTMATH_INTERNAL_HAVE_certmath_acos
+#ifndef CERTMATH_INCLUDED_certmath_acos
+#define CERTMATH_INCLUDED_certmath_acos
 CERTMATH_INTERNAL_FN float certmath_acos(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2205,8 +2229,8 @@ CERTMATH_INTERNAL_FN float certmath_acos(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_atan
-#define CERTMATH_INTERNAL_HAVE_certmath_atan
+#ifndef CERTMATH_INCLUDED_certmath_atan
+#define CERTMATH_INCLUDED_certmath_atan
 CERTMATH_INTERNAL_FN float certmath_atan(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2216,8 +2240,8 @@ CERTMATH_INTERNAL_FN float certmath_atan(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_sinh
-#define CERTMATH_INTERNAL_HAVE_certmath_sinh
+#ifndef CERTMATH_INCLUDED_certmath_sinh
+#define CERTMATH_INCLUDED_certmath_sinh
 CERTMATH_INTERNAL_FN float certmath_sinh(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2227,8 +2251,8 @@ CERTMATH_INTERNAL_FN float certmath_sinh(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_cosh
-#define CERTMATH_INTERNAL_HAVE_certmath_cosh
+#ifndef CERTMATH_INCLUDED_certmath_cosh
+#define CERTMATH_INCLUDED_certmath_cosh
 CERTMATH_INTERNAL_FN float certmath_cosh(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2238,8 +2262,8 @@ CERTMATH_INTERNAL_FN float certmath_cosh(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_tanh
-#define CERTMATH_INTERNAL_HAVE_certmath_tanh
+#ifndef CERTMATH_INCLUDED_certmath_tanh
+#define CERTMATH_INCLUDED_certmath_tanh
 CERTMATH_INTERNAL_FN float certmath_tanh(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2249,8 +2273,8 @@ CERTMATH_INTERNAL_FN float certmath_tanh(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_asinh
-#define CERTMATH_INTERNAL_HAVE_certmath_asinh
+#ifndef CERTMATH_INCLUDED_certmath_asinh
+#define CERTMATH_INCLUDED_certmath_asinh
 CERTMATH_INTERNAL_FN float certmath_asinh(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2260,8 +2284,8 @@ CERTMATH_INTERNAL_FN float certmath_asinh(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_acosh
-#define CERTMATH_INTERNAL_HAVE_certmath_acosh
+#ifndef CERTMATH_INCLUDED_certmath_acosh
+#define CERTMATH_INCLUDED_certmath_acosh
 CERTMATH_INTERNAL_FN float certmath_acosh(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2271,8 +2295,8 @@ CERTMATH_INTERNAL_FN float certmath_acosh(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_atanh
-#define CERTMATH_INTERNAL_HAVE_certmath_atanh
+#ifndef CERTMATH_INCLUDED_certmath_atanh
+#define CERTMATH_INCLUDED_certmath_atanh
 CERTMATH_INTERNAL_FN float certmath_atanh(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2282,8 +2306,8 @@ CERTMATH_INTERNAL_FN float certmath_atanh(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_sqrt
-#define CERTMATH_INTERNAL_HAVE_certmath_sqrt
+#ifndef CERTMATH_INCLUDED_certmath_sqrt
+#define CERTMATH_INCLUDED_certmath_sqrt
 CERTMATH_INTERNAL_FN float certmath_sqrt(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2293,8 +2317,8 @@ CERTMATH_INTERNAL_FN float certmath_sqrt(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_rsqrt
-#define CERTMATH_INTERNAL_HAVE_certmath_rsqrt
+#ifndef CERTMATH_INCLUDED_certmath_rsqrt
+#define CERTMATH_INCLUDED_certmath_rsqrt
 CERTMATH_INTERNAL_FN float certmath_rsqrt(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2304,8 +2328,8 @@ CERTMATH_INTERNAL_FN float certmath_rsqrt(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_cbrt
-#define CERTMATH_INTERNAL_HAVE_certmath_cbrt
+#ifndef CERTMATH_INCLUDED_certmath_cbrt
+#define CERTMATH_INCLUDED_certmath_cbrt
 CERTMATH_INTERNAL_FN float certmath_cbrt(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2315,8 +2339,8 @@ CERTMATH_INTERNAL_FN float certmath_cbrt(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_srgb_encode
-#define CERTMATH_INTERNAL_HAVE_certmath_srgb_encode
+#ifndef CERTMATH_INCLUDED_certmath_srgb_encode
+#define CERTMATH_INCLUDED_certmath_srgb_encode
 CERTMATH_INTERNAL_FN float certmath_srgb_encode(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2326,8 +2350,8 @@ CERTMATH_INTERNAL_FN float certmath_srgb_encode(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_srgb_decode
-#define CERTMATH_INTERNAL_HAVE_certmath_srgb_decode
+#ifndef CERTMATH_INCLUDED_certmath_srgb_decode
+#define CERTMATH_INCLUDED_certmath_srgb_decode
 CERTMATH_INTERNAL_FN float certmath_srgb_decode(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2337,8 +2361,8 @@ CERTMATH_INTERNAL_FN float certmath_srgb_decode(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_erf
-#define CERTMATH_INTERNAL_HAVE_certmath_erf
+#ifndef CERTMATH_INCLUDED_certmath_erf
+#define CERTMATH_INCLUDED_certmath_erf
 CERTMATH_INTERNAL_FN float certmath_erf(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2348,8 +2372,8 @@ CERTMATH_INTERNAL_FN float certmath_erf(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_erfc
-#define CERTMATH_INTERNAL_HAVE_certmath_erfc
+#ifndef CERTMATH_INCLUDED_certmath_erfc
+#define CERTMATH_INCLUDED_certmath_erfc
 CERTMATH_INTERNAL_FN float certmath_erfc(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2359,8 +2383,8 @@ CERTMATH_INTERNAL_FN float certmath_erfc(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_erfinv
-#define CERTMATH_INTERNAL_HAVE_certmath_erfinv
+#ifndef CERTMATH_INCLUDED_certmath_erfinv
+#define CERTMATH_INCLUDED_certmath_erfinv
 CERTMATH_INTERNAL_FN float certmath_erfinv(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2370,8 +2394,8 @@ CERTMATH_INTERNAL_FN float certmath_erfinv(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_ndtri
-#define CERTMATH_INTERNAL_HAVE_certmath_ndtri
+#ifndef CERTMATH_INCLUDED_certmath_ndtri
+#define CERTMATH_INCLUDED_certmath_ndtri
 CERTMATH_INTERNAL_FN float certmath_ndtri(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2381,8 +2405,8 @@ CERTMATH_INTERNAL_FN float certmath_ndtri(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_sigmoid
-#define CERTMATH_INTERNAL_HAVE_certmath_sigmoid
+#ifndef CERTMATH_INCLUDED_certmath_sigmoid
+#define CERTMATH_INCLUDED_certmath_sigmoid
 CERTMATH_INTERNAL_FN float certmath_sigmoid(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2392,8 +2416,8 @@ CERTMATH_INTERNAL_FN float certmath_sigmoid(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_silu
-#define CERTMATH_INTERNAL_HAVE_certmath_silu
+#ifndef CERTMATH_INCLUDED_certmath_silu
+#define CERTMATH_INCLUDED_certmath_silu
 CERTMATH_INTERNAL_FN float certmath_silu(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2403,8 +2427,8 @@ CERTMATH_INTERNAL_FN float certmath_silu(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_gelu
-#define CERTMATH_INTERNAL_HAVE_certmath_gelu
+#ifndef CERTMATH_INCLUDED_certmath_gelu
+#define CERTMATH_INCLUDED_certmath_gelu
 CERTMATH_INTERNAL_FN float certmath_gelu(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2414,8 +2438,8 @@ CERTMATH_INTERNAL_FN float certmath_gelu(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_softplus
-#define CERTMATH_INTERNAL_HAVE_certmath_softplus
+#ifndef CERTMATH_INCLUDED_certmath_softplus
+#define CERTMATH_INCLUDED_certmath_softplus
 CERTMATH_INTERNAL_FN float certmath_softplus(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2425,8 +2449,8 @@ CERTMATH_INTERNAL_FN float certmath_softplus(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_lgamma
-#define CERTMATH_INTERNAL_HAVE_certmath_lgamma
+#ifndef CERTMATH_INCLUDED_certmath_lgamma
+#define CERTMATH_INCLUDED_certmath_lgamma
 CERTMATH_INTERNAL_FN float certmath_lgamma(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2436,8 +2460,8 @@ CERTMATH_INTERNAL_FN float certmath_lgamma(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_digamma
-#define CERTMATH_INTERNAL_HAVE_certmath_digamma
+#ifndef CERTMATH_INCLUDED_certmath_digamma
+#define CERTMATH_INCLUDED_certmath_digamma
 CERTMATH_INTERNAL_FN float certmath_digamma(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2447,8 +2471,8 @@ CERTMATH_INTERNAL_FN float certmath_digamma(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_lambert_w0
-#define CERTMATH_INTERNAL_HAVE_certmath_lambert_w0
+#ifndef CERTMATH_INCLUDED_certmath_lambert_w0
+#define CERTMATH_INCLUDED_certmath_lambert_w0
 CERTMATH_INTERNAL_FN float certmath_lambert_w0(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2458,8 +2482,8 @@ CERTMATH_INTERNAL_FN float certmath_lambert_w0(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_bessel_i0
-#define CERTMATH_INTERNAL_HAVE_certmath_bessel_i0
+#ifndef CERTMATH_INCLUDED_certmath_bessel_i0
+#define CERTMATH_INCLUDED_certmath_bessel_i0
 CERTMATH_INTERNAL_FN float certmath_bessel_i0(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);
@@ -2469,8 +2493,8 @@ CERTMATH_INTERNAL_FN float certmath_bessel_i0(float x) {
 }
 #endif
 
-#ifndef CERTMATH_INTERNAL_HAVE_certmath_bessel_j0
-#define CERTMATH_INTERNAL_HAVE_certmath_bessel_j0
+#ifndef CERTMATH_INCLUDED_certmath_bessel_j0
+#define CERTMATH_INCLUDED_certmath_bessel_j0
 CERTMATH_INTERNAL_FN float certmath_bessel_j0(float x) {
     uint32_t b;
     memcpy(&b, &x, 4);

@@ -13,15 +13,15 @@
   }
  },
  "exp": {
-  "source": "54812f09d6313b8a6be525a1bb1938eda751dedd7cd37b05f925b4818b133dfb",
+  "source": "104dd794dd259e348387b87b8cce95e77a368189c013c50aa108e941e68b34db",
   "targets": {
    "certmath.wgsl": "467ed551e50dd4669bf08c8e729a602a9f7f2e06779acac53a9ca2ae5b32af29",
    "certmath.metal": "d80872fdb55c6653e5f35d29b651693a3299e2478eaceb37b0fa717fcbae86fc",
-   "certmath.h": "54812f09d6313b8a6be525a1bb1938eda751dedd7cd37b05f925b4818b133dfb",
+   "certmath.h": "104dd794dd259e348387b87b8cce95e77a368189c013c50aa108e941e68b34db",
    "certmath.rs": "3d790d047911009e4ad5ccb9e6343455ac2bed61ca78f97945f44332e26c5e9d",
    "CertMath.swift": "329e31d05995ea5206f669a21552faa74ef4db31f6199570a934221122df16cf"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "7a67776a89be5457",
   "inputs": 4294967296,
@@ -47,15 +47,15 @@
   ]
  },
  "exp2": {
-  "source": "bddc4456b7aa8b9872acfa0db6906b91e9f98fc16738cbf23303f3ad705d7899",
+  "source": "c4a53d3ad9692fedca2eab89349e6e017ad429884b1ca52def45dd726d6bf30a",
   "targets": {
    "certmath.wgsl": "a43d422819429bb00eea017b865c3846bd7b3c5a714510eb43673352a5971f12",
    "certmath.metal": "242dd33e7599be1309f06a59d5b6dfc1426d24fc0cecc858222bff51247db7b8",
-   "certmath.h": "bddc4456b7aa8b9872acfa0db6906b91e9f98fc16738cbf23303f3ad705d7899",
+   "certmath.h": "c4a53d3ad9692fedca2eab89349e6e017ad429884b1ca52def45dd726d6bf30a",
    "certmath.rs": "b0a6e329cf8e9a7cb0ce79cce35e1d3df7833657c79ac30f3479632c50509583",
    "CertMath.swift": "6ec942bc7afbe54c3e48bf54a0a4e1f4c38b41c3677c121e67aedd543ab3a52d"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "4afd264d11ec52ca",
   "inputs": 4294967296,
@@ -81,15 +81,15 @@
   ]
  },
  "exp10": {
-  "source": "bb714cdc2cef34af61ad577c63b18e5c227efe97a53aac6e1ed6469c8d96f3bc",
+  "source": "45208342b0a96f27685ede7591970b12b5a507bfd28c9eccafe5ad315bd8eb24",
   "targets": {
    "certmath.wgsl": "2eb8e9e2c67317105ba0b6194bd1137f7c9989fe46bb913626a98c71cdc14cca",
    "certmath.metal": "fa5f75fee25e2b16086b125e878ce99e588d9a453f417f56ff3bc40bf56660fb",
-   "certmath.h": "bb714cdc2cef34af61ad577c63b18e5c227efe97a53aac6e1ed6469c8d96f3bc",
+   "certmath.h": "45208342b0a96f27685ede7591970b12b5a507bfd28c9eccafe5ad315bd8eb24",
    "certmath.rs": "3cef24bf66ea325b3e578fd63b76e7b5bcd60f75d70a381414eeb99e12271717",
    "CertMath.swift": "11789057c9447286d36fe1633badd63c1c4b7dcedcadc53c00dcd4e66920669c"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "a59eeddad7d761de",
   "inputs": 4294967296,
@@ -115,15 +115,15 @@
   ]
  },
  "expm1": {
-  "source": "2d2844c9ac7f0456a83ede874bc6b3027b956a84bf5fc3bd576ea10e96ca77db",
+  "source": "cf1f62cb2dc8865b6b569c6a7038cd3be5c2b3cdef3aed46b2301e234618d09a",
   "targets": {
    "certmath.wgsl": "e78950d9b6a8993b631fa5df9f502f50f2e22daec4cced23868742c02184a1fc",
    "certmath.metal": "a56ef2dd1f5266b699dd78487a8f14e8ebd2a4613aa67670bda5e7bcde0e2248",
-   "certmath.h": "2d2844c9ac7f0456a83ede874bc6b3027b956a84bf5fc3bd576ea10e96ca77db",
+   "certmath.h": "cf1f62cb2dc8865b6b569c6a7038cd3be5c2b3cdef3aed46b2301e234618d09a",
    "certmath.rs": "8ec3e9924c7ef6ccdbf33565e60bb572a51d039a3a36bb5562afee1316021fd3",
    "CertMath.swift": "19e80731348e87df03d850589dab71ae32807ceafd550098b04449fb0fe25eb1"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "c752bdf0c0981962",
   "inputs": 4294967296,
@@ -149,15 +149,15 @@
   ]
  },
  "log": {
-  "source": "98cc0d18eae64550554077167265ac9c625e478da4e142814973cd7c390b5e8a",
+  "source": "9d747c755ff674e98824bcfeffd771fbf939678823c65c766220938be20e958d",
   "targets": {
    "certmath.wgsl": "61973332fab118abdb788bc782bd0e8dd7e76176f433796209d6f3e46f2d27aa",
    "certmath.metal": "90c7f0dc198a6a30a9164f7e71779dec6771b6218bba3e7b285b21d3c15c4f89",
-   "certmath.h": "98cc0d18eae64550554077167265ac9c625e478da4e142814973cd7c390b5e8a",
+   "certmath.h": "9d747c755ff674e98824bcfeffd771fbf939678823c65c766220938be20e958d",
    "certmath.rs": "92326e8c0e4737596db646a3c1b79e053df86774442b2d265854c19f3c2f0efd",
    "CertMath.swift": "082ee8058028821b60862599b3d2592cfaf379a5305cb57dd30143e7f3a8c216"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "a5b5ec2a6cdacc74",
   "inputs": 4294967296,
@@ -183,15 +183,15 @@
   ]
  },
  "log2": {
-  "source": "4c949a77eb84c2271e760f1557727b72414faf3ac3b5af94cacab86877880029",
+  "source": "640fea960d18a22f805db2d005c6cc65ee45f21a8a04cb0670c5ef512b66c804",
   "targets": {
    "certmath.wgsl": "53af7ac02909fcdd5567118f5311036c4ce0ed7175cac6e70963dea22c0df28b",
    "certmath.metal": "c2bc2db8f33d3f8a51fd1b8fc849484d4bdde79f24af51c013552e6b35834a12",
-   "certmath.h": "4c949a77eb84c2271e760f1557727b72414faf3ac3b5af94cacab86877880029",
+   "certmath.h": "640fea960d18a22f805db2d005c6cc65ee45f21a8a04cb0670c5ef512b66c804",
    "certmath.rs": "781be72abd0832eb32d85abd4c9cf52f5feb3fb36f96975aadb922dd6ba2d372",
    "CertMath.swift": "266fd0e41b3f8c9ac30ce37fa8bd6a332146f3ae2e4d33c8c691a38f6134c869"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "82e3d238e1e01b81",
   "inputs": 4294967296,
@@ -217,15 +217,15 @@
   ]
  },
  "log10": {
-  "source": "875ee3fa090354fff01295a44d37d434b0a91dbeb26a9f98e79e9c3941952062",
+  "source": "53567a2d48b03c0ab15419da207f9fc245a34a29e911270d2212105725baeed1",
   "targets": {
    "certmath.wgsl": "5a6f28726f163935f161fa00990b70355b2d47c771fef6dfa627905ef99cd269",
    "certmath.metal": "1bee7e53ce947bdff068d1f19df716b0b77ca3a0f3d66fa599e491f6438d8557",
-   "certmath.h": "875ee3fa090354fff01295a44d37d434b0a91dbeb26a9f98e79e9c3941952062",
+   "certmath.h": "53567a2d48b03c0ab15419da207f9fc245a34a29e911270d2212105725baeed1",
    "certmath.rs": "4b2f3a470a92b20f7273186bfb7790f3ff27f2379a5971f4f3082aaf6dac6f09",
    "CertMath.swift": "b3222ab35f171816df097744a3a575de046898403bdd6c0a37d5d5194afe1966"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "15ab40c53be8a702",
   "inputs": 4294967296,
@@ -251,15 +251,15 @@
   ]
  },
  "log1p": {
-  "source": "8181e3a68de8c190cab83b0725bd279dbbbc6f79b788ef5202decf70cf21aff8",
+  "source": "3e6ea5d55349e36ce2a51d022ab2b15bd7abee7015a5d1d71f265b601b52b383",
   "targets": {
    "certmath.wgsl": "13e96b5453d157e19b1d1bda447c6ae37d04f597900c9e55f3e5eefd070d782f",
    "certmath.metal": "3b771d85c7c35bc17724341f56bb3a5529856415a70ff9cf76f1cf8fba273535",
-   "certmath.h": "8181e3a68de8c190cab83b0725bd279dbbbc6f79b788ef5202decf70cf21aff8",
+   "certmath.h": "3e6ea5d55349e36ce2a51d022ab2b15bd7abee7015a5d1d71f265b601b52b383",
    "certmath.rs": "6308145be4cdfc18f2eaacda19be2111162e188a2472dc2533f785840ab0dce6",
    "CertMath.swift": "d278128f029d6c949cd8fc8e60bf3648668db958b0b6e9c2db35579c049e3b1b"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "baf9e81fb4e2a5d4",
   "inputs": 4294967296,
@@ -285,15 +285,15 @@
   ]
  },
  "sin": {
-  "source": "0edcd33f947764b6e71d959eee679658de48e357f8d78be4527d3405171826af",
+  "source": "e924d41f44d85cd4325fcde5b1e6e5d175bc8821b17d715bd64c599089fe14d3",
   "targets": {
    "certmath.wgsl": "4ec7e7f56c23c0c90736b8af8e7a792bd3a5bc38edec46e7020d324ad8f200e2",
    "certmath.metal": "fd2b44cecdd0be0a0b96384331ed84a798785e9c528cbee4107dd5177eb89839",
-   "certmath.h": "0edcd33f947764b6e71d959eee679658de48e357f8d78be4527d3405171826af",
+   "certmath.h": "e924d41f44d85cd4325fcde5b1e6e5d175bc8821b17d715bd64c599089fe14d3",
    "certmath.rs": "ffaf16d1f1ce144573a6cbab9a7743b50746c1ad92b1dd80c48d2831b7668961",
    "CertMath.swift": "5084f1d2da87a3671bb092132b7df589105d43e390cbec88a2a0111e1cb75bc8"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "d081f0cac03f4ee4",
   "inputs": 4294967296,
@@ -319,15 +319,15 @@
   ]
  },
  "cos": {
-  "source": "33940f4293f4d84ae3c482b354f7dd308738df1a5b319a5c7d94459803ae7439",
+  "source": "6a854fb005784d0937fb2307d77b8acef90c29d037970f6ebc4bfb0a200f9635",
   "targets": {
    "certmath.wgsl": "cb386d6addbc9029f902aebdeb7386c0b96175bf611d6e4098c8eebee763b439",
    "certmath.metal": "56ce2ec0ddcfbcfa64a57f7765b70e8acff382ce07634dd2dd0cf87192308184",
-   "certmath.h": "33940f4293f4d84ae3c482b354f7dd308738df1a5b319a5c7d94459803ae7439",
+   "certmath.h": "6a854fb005784d0937fb2307d77b8acef90c29d037970f6ebc4bfb0a200f9635",
    "certmath.rs": "0e49a85e30151c967bab97278bdca2a59dab9b8d116f1e75f0c1d887d7ff058c",
    "CertMath.swift": "bb7182007a0f805cc21d072c1330f8e6baf81ad47d5f0837a86c57f9c55132b7"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "b7be8ac6e20e2d48",
   "inputs": 4294967296,
@@ -353,15 +353,15 @@
   ]
  },
  "tan": {
-  "source": "4e0e786caf48ff024920fc09472d93c0fb3790a94ba6797bd1418ccc77203a77",
+  "source": "1918dc69d01c23e4d5aac3a9f0e2a62c99a08c00c5d5cc535e06f9a6106bdcaf",
   "targets": {
    "certmath.wgsl": "58b5a87a54b81c7cf4624c4c1bcab02dba62e2f372503d956cb5eb563494a6b0",
    "certmath.metal": "08382b18e15c2b9efa254a48fa8540be9aa6de4b6e4b03ef8dd30c6e95f00503",
-   "certmath.h": "4e0e786caf48ff024920fc09472d93c0fb3790a94ba6797bd1418ccc77203a77",
+   "certmath.h": "1918dc69d01c23e4d5aac3a9f0e2a62c99a08c00c5d5cc535e06f9a6106bdcaf",
    "certmath.rs": "6e206ffd125eae641d7c0516f4d15c9aca61d49603664bd470c70330b31fa959",
    "CertMath.swift": "55694a468af6498004215c08cfe7c9e6e7931be6842853cd49820de86b5bb937"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "694c95b4f63cfbd4",
   "inputs": 4294967296,
@@ -387,15 +387,15 @@
   ]
  },
  "sinpi": {
-  "source": "e03ad8bc22a33b165d3a9c9771509430e6d0860e348faeb04a7ab8b85387ade5",
+  "source": "0be05bcad96e61bb274084b8e52c21da2df84878a5072df72103149148533069",
   "targets": {
    "certmath.wgsl": "f5bd4cd511a0e12eb38ae5134c296d872e2ad5da24e6957311c9243d593d828e",
    "certmath.metal": "f2bfdb602fd4af85851736ac693013d1e4f5afbd3e66f34c8876edc5116a70ed",
-   "certmath.h": "e03ad8bc22a33b165d3a9c9771509430e6d0860e348faeb04a7ab8b85387ade5",
+   "certmath.h": "0be05bcad96e61bb274084b8e52c21da2df84878a5072df72103149148533069",
    "certmath.rs": "70f9c7c51b440bc0ecc42bd9b063d28474f39881e0d4e76c73748cf7e8ff40f0",
    "CertMath.swift": "5642b800cacc05354b3a1e98d03c0dbdde126a2be8bd399edf207dd19239e049"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "77a6e7620d4a48f2",
   "inputs": 4294967296,
@@ -421,15 +421,15 @@
   ]
  },
  "cospi": {
-  "source": "b87903e8d83c7d481a477871e5959ccdfccb49bf032d4f4009a0f62858672bd8",
+  "source": "aa3c853b2bdd8797529c72539f9d3a207bf77cb24f516e3ea2bd4837cd4f1f01",
   "targets": {
    "certmath.wgsl": "df7709052232fa5a4dcc9895f876192f6d09b99bae961427834655d06166fa2f",
    "certmath.metal": "d60123ee8ca6c6e0d847114f78e4f72effa710984691ce2b8f5c3aca802ffec1",
-   "certmath.h": "b87903e8d83c7d481a477871e5959ccdfccb49bf032d4f4009a0f62858672bd8",
+   "certmath.h": "aa3c853b2bdd8797529c72539f9d3a207bf77cb24f516e3ea2bd4837cd4f1f01",
    "certmath.rs": "e7e690728caffcbfc836b20c5c2427b85dd7fbb3e5f9c1d0bd7c2e4983d23b17",
    "CertMath.swift": "9f03117fdd0dd3baaecce39d1b94b485210817405451d22f16195c25a3ada265"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "c465b94674877272",
   "inputs": 4294967296,
@@ -455,15 +455,15 @@
   ]
  },
  "asin": {
-  "source": "df64ba146ee54c4b0188fa0045e8a83dd5de5a551ad2b89bba3937bfd085a863",
+  "source": "79008519a2d23b651bde7556a146288c9db8db76f78c9761f80649b8f2c68327",
   "targets": {
    "certmath.wgsl": "2903f429a1b741b6f6d70fe8c7f39af4c3d2cb572dbca4c1976e6e3655d13252",
    "certmath.metal": "4440cf04f36463d88aac8051d79639fdbb880e793399f9f3d4d5cb9decf17f0d",
-   "certmath.h": "df64ba146ee54c4b0188fa0045e8a83dd5de5a551ad2b89bba3937bfd085a863",
+   "certmath.h": "79008519a2d23b651bde7556a146288c9db8db76f78c9761f80649b8f2c68327",
    "certmath.rs": "b3170455503ddc905392fd235b7469e15a7ac58789c223990429548804309fab",
    "CertMath.swift": "15852c6f9c4b34aa459e4ed0fedfed8324a728b0ab2c6ffd3d86e244bbfa8094"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "9cd6d8ea7b00f2ca",
   "inputs": 4294967296,
@@ -489,15 +489,15 @@
   ]
  },
  "acos": {
-  "source": "b5af2a6861e0bb66a190eee3601c426b9fd20ccb2816a54814470eb4a3343f64",
+  "source": "49d3de14dcc28a9cfd04786fc912ea1b3af8b13ca3fc42724e1c7b2b316b6ddd",
   "targets": {
    "certmath.wgsl": "35666917fffc0925d604c1a6d5880d30105e795bf7c27ca0e4478a0d63a94449",
    "certmath.metal": "34a1760392bcc448abdde628908135a06a89d42e7d3081f7d7abd3224e40a2d3",
-   "certmath.h": "b5af2a6861e0bb66a190eee3601c426b9fd20ccb2816a54814470eb4a3343f64",
+   "certmath.h": "49d3de14dcc28a9cfd04786fc912ea1b3af8b13ca3fc42724e1c7b2b316b6ddd",
    "certmath.rs": "9861082f3233dcb0a4f032bb28987defeada553463b24c4bbdc8328609aebd39",
    "CertMath.swift": "f29ac0fcb6ee35f24bc8742c68239d49b0646bfdb20724e9b9b8caa30350fd29"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "2bfbb3b3284e0ef0",
   "inputs": 4294967296,
@@ -523,15 +523,15 @@
   ]
  },
  "atan": {
-  "source": "11e65e4677c96ff7bdbaf0c2bb8176bfb9a743e7b029e894f473d826b07c301e",
+  "source": "99cb05c5a3ad78248260509cce7246b034ec04a4904ef06ac2998fe0aab6196e",
   "targets": {
    "certmath.wgsl": "a863b99b1112f70d1ba2ed51db4bb75e07cb1aea8274adcdfe2f007da3b365b8",
    "certmath.metal": "deb0f9d8362f7e0121b19aff8fd1fc1781e1104176105d418ccc9e4fa6f89433",
-   "certmath.h": "11e65e4677c96ff7bdbaf0c2bb8176bfb9a743e7b029e894f473d826b07c301e",
+   "certmath.h": "99cb05c5a3ad78248260509cce7246b034ec04a4904ef06ac2998fe0aab6196e",
    "certmath.rs": "569fddcf5630ead30c4d25ba8970d2c7cb8df4e0fde2568548fff1861a1d7c2d",
    "CertMath.swift": "4830f0f43a20b0012cdbb93652d9b943fb3ea91ef7f804f73d1596ad64f500a1"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "a5d51a0e75a55e64",
   "inputs": 4294967296,
@@ -557,15 +557,15 @@
   ]
  },
  "sinh": {
-  "source": "743162d498b85eac9763d9aed4ead01ee6a8f8260dda6c007eb09b3dad381482",
+  "source": "34c804d3d73c45b9e1b9f3cbe5be7f4f4587419959312bcd719f867c7c61ee65",
   "targets": {
    "certmath.wgsl": "fd3e4b532f5763babfe22af186dc53f34f89f1afdddfa034475c6095ed36b773",
    "certmath.metal": "aee5c21738d8e4689d0f874765b9d205acc27d8ceee57abe43fc414ba72ef8c6",
-   "certmath.h": "743162d498b85eac9763d9aed4ead01ee6a8f8260dda6c007eb09b3dad381482",
+   "certmath.h": "34c804d3d73c45b9e1b9f3cbe5be7f4f4587419959312bcd719f867c7c61ee65",
    "certmath.rs": "579a70141690867b25317a6b737791b218b4bb8c362e910d0fc125e86af6f598",
    "CertMath.swift": "653d24fdbbd7cbc42b4703bb7664248603e388bd3a57c76f5d265246ef9122f4"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "0feca8d41e393156",
   "inputs": 4294967296,
@@ -591,15 +591,15 @@
   ]
  },
  "cosh": {
-  "source": "6d00968d24cc8cd71fb6c516cc63812e4c5a161339a17698ab6968191b4f8fd8",
+  "source": "c2c2dfc30f1cb4871a9dd94d830a5a4ba0f65026fd49c524814f9cd892019efc",
   "targets": {
    "certmath.wgsl": "2ffc1e5c405a49f03439f80c7be32150f771c1a856e467d11130da4bd9fd59d8",
    "certmath.metal": "e224d321e2cf665facb58ef56866299b999f76bf3764e7c0ca211cacf76f1798",
-   "certmath.h": "6d00968d24cc8cd71fb6c516cc63812e4c5a161339a17698ab6968191b4f8fd8",
+   "certmath.h": "c2c2dfc30f1cb4871a9dd94d830a5a4ba0f65026fd49c524814f9cd892019efc",
    "certmath.rs": "618ef4dbec7665d2927e3f5748f998af210df23c88426cd1dca28b928b89ec22",
    "CertMath.swift": "119480bd88352bac4103d001f300217c0d8b224dee9d862dafa7d04fde228374"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "269e81120d1c0f2c",
   "inputs": 4294967296,
@@ -625,15 +625,15 @@
   ]
  },
  "tanh": {
-  "source": "4c4b22dfa07e9735c4ddcd7f780cb5725c07dff4d57a4c148f62d6e2d3548e28",
+  "source": "681152e077d68cf7db392685691dea398f456ac9f30b624e4f6741a82bead916",
   "targets": {
    "certmath.wgsl": "b4cd6e292336bb9bee7a7fafac54ea80795ad31d4c841f35fdfa0bd5c3763034",
    "certmath.metal": "54fc5b100c50fe0f693ecb973b6c6241e91240fae2c512f9f239cc9f60bc1778",
-   "certmath.h": "4c4b22dfa07e9735c4ddcd7f780cb5725c07dff4d57a4c148f62d6e2d3548e28",
+   "certmath.h": "681152e077d68cf7db392685691dea398f456ac9f30b624e4f6741a82bead916",
    "certmath.rs": "cea7824af60bed8e78f78b00ac5d1894f1b90b214adb973b3f074259b2c1fdc2",
    "CertMath.swift": "e26c82ac779891d4f7f963762db1961a68f381b7846ddb07297228c08c606e10"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "61068df2ad524344",
   "inputs": 4294967296,
@@ -659,15 +659,15 @@
   ]
  },
  "asinh": {
-  "source": "b4bc725f5b85a93c0e889b3df22f46498c4b0ab671f8ed3329ac710cf5ff9a77",
+  "source": "e11c9a63370c93124cd677142eec0f2ab93db39eccbe01bb53dc143d42d57652",
   "targets": {
    "certmath.wgsl": "b7b18838aff7f778766d6b41b3fd2ffa3fe1b5b4f35b0a79d952bf88b3ac7a5e",
    "certmath.metal": "f8083670a9169ab0e3fea14332f40abc35268abce030dee7c95644f3b203a5a4",
-   "certmath.h": "b4bc725f5b85a93c0e889b3df22f46498c4b0ab671f8ed3329ac710cf5ff9a77",
+   "certmath.h": "e11c9a63370c93124cd677142eec0f2ab93db39eccbe01bb53dc143d42d57652",
    "certmath.rs": "7bf9403e289c484a4229f9db29ad87443bace13509d2dfbc38acaa922f0c38e8",
    "CertMath.swift": "9258b8c07736965c38d9c3bb6fbf925ba8b5f20762edded82998d1fa73efab5b"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "07c746e8aa331a66",
   "inputs": 4294967296,
@@ -693,15 +693,15 @@
   ]
  },
  "acosh": {
-  "source": "4c836e38196334e0aa3a9053b1a5446826edb01dbf0dd2a09bbc12f5a7ba2af8",
+  "source": "e3ef6cbaedeb0ae813c0d609ea6937a367d622668d79d76d689c9fa7afe85d60",
   "targets": {
    "certmath.wgsl": "0d027da12ff5a508e0d45fa3b7107daca968dc2ec1ae0ddb27832f01970f24bb",
    "certmath.metal": "9947de71a38923613e5add3452e357de9f263d63513685b3f051a492ce5a302b",
-   "certmath.h": "4c836e38196334e0aa3a9053b1a5446826edb01dbf0dd2a09bbc12f5a7ba2af8",
+   "certmath.h": "e3ef6cbaedeb0ae813c0d609ea6937a367d622668d79d76d689c9fa7afe85d60",
    "certmath.rs": "fa3b0eec07fa6945c0bc553f3cbf9656328c24a4801e8dcc0baed195d94584e8",
    "CertMath.swift": "c1180ca914d9b7c75ec43f78f4d85d23ca4741df8bdf9e6886d20c7eac49bc59"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "e00ed0b233720c40",
   "inputs": 4294967296,
@@ -727,15 +727,15 @@
   ]
  },
  "atanh": {
-  "source": "4420c57d594e29786fbab39cc492e0983163dc4732478a22101356b9e1c37a6b",
+  "source": "97fafdec39dfe8b1da885590949be53246da8978a6cd5c81cfedf5522209d667",
   "targets": {
    "certmath.wgsl": "f628d4f96d22405937f33fb2bc4fce22e2ec52cf29f41cbf71c784ee4bca8656",
    "certmath.metal": "72152178c5d6a46e76cacbc20608d3767aafe36167b43bd42f684efb504f0d4b",
-   "certmath.h": "4420c57d594e29786fbab39cc492e0983163dc4732478a22101356b9e1c37a6b",
+   "certmath.h": "97fafdec39dfe8b1da885590949be53246da8978a6cd5c81cfedf5522209d667",
    "certmath.rs": "5dcc9ca144539cff83f44f35ead3b3fd4fc63a170cc97cd85c3647f35ce12267",
    "CertMath.swift": "dca86d86a308c86ccdc902d46eb32b1b6454484fd4ed09fdcfe48173f1808263"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "b0acdd3adec0712e",
   "inputs": 4294967296,
@@ -761,15 +761,15 @@
   ]
  },
  "sqrt": {
-  "source": "3780cbcbf8297d881f81afb11942a64762ae3233edcaffe0d1603e7705f3927f",
+  "source": "7eda06d8142d3f53fead1cac267d4622be6007edc05255e7f05f6a898f0b7e74",
   "targets": {
    "certmath.wgsl": "51ba93a4f326166f3a124afc50078ba2c9efe53ca9904555bb05d5f114a0f263",
    "certmath.metal": "b9dd03668fa137778c1752d29b67bbc5130040d27af89ee3b62e4693d8cd82dd",
-   "certmath.h": "3780cbcbf8297d881f81afb11942a64762ae3233edcaffe0d1603e7705f3927f",
+   "certmath.h": "7eda06d8142d3f53fead1cac267d4622be6007edc05255e7f05f6a898f0b7e74",
    "certmath.rs": "bc30683a007256e2635d8ec5183b0edc7f5ad924fed56d17de80e831fa131b8c",
    "CertMath.swift": "5a0f4f5e6cebc06a97de97214124206a670ee75259eb465060245bac53cfc9f1"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "6ede371a712eb6bd",
   "inputs": 4294967296,
@@ -795,15 +795,15 @@
   ]
  },
  "rsqrt": {
-  "source": "fa658de1bda2387d73f801f8712131a799abe1a474ed2a759f12f8ad76cb7e07",
+  "source": "70b22ad1685c8c7a78ce37706ed3c9a783599900bc0e8d4ddb96a2e2fb793e03",
   "targets": {
    "certmath.wgsl": "05d23681830d894504b9cb0646f4a48690736cffc1cb6e9ff383107d3f9ba8f0",
    "certmath.metal": "9923eb8d323a98e7a6c7831f7ba8e7c907a63bed223cb7bfa329d69b2ed3b10a",
-   "certmath.h": "fa658de1bda2387d73f801f8712131a799abe1a474ed2a759f12f8ad76cb7e07",
+   "certmath.h": "70b22ad1685c8c7a78ce37706ed3c9a783599900bc0e8d4ddb96a2e2fb793e03",
    "certmath.rs": "6bc7c347a5b108637b02fa5e965ce5071472a83b6f5b32578cad2bd7c3788de7",
    "CertMath.swift": "360b0c57eb7b0e33575a6d3dbb23d3ecc8af7f7053c2065e3703d0d1db1d3e93"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "9c5bf48ce48f0fb3",
   "inputs": 4294967296,
@@ -829,15 +829,15 @@
   ]
  },
  "cbrt": {
-  "source": "cd5d6f6198623cf0b16cf9758bb5d2150450f09eb5f784ff22354bce033cc757",
+  "source": "b0d99d225d12f6845babebc56c66209c89288e8b960105d2f16819249b3c0aa6",
   "targets": {
    "certmath.wgsl": "1401ca8c7bae3d389250eccac04723091b191927e81449c2d7e4a2f9050a088c",
    "certmath.metal": "286a6b6cb4c568001b7282cc0713ac8aa2b0821ea4fcfedd3fd37e47af708f3e",
-   "certmath.h": "cd5d6f6198623cf0b16cf9758bb5d2150450f09eb5f784ff22354bce033cc757",
+   "certmath.h": "b0d99d225d12f6845babebc56c66209c89288e8b960105d2f16819249b3c0aa6",
    "certmath.rs": "53fe02c557d63403981e73254bf3ca41829cf797e4d8e9ccc2b3f2f898744b38",
    "CertMath.swift": "123366667b27c71f8a2a3fc6a2f332bd93eab19f5b59fcdd3c381d8c57ebeb01"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "09f75c30413ac09e",
   "inputs": 4294967296,
@@ -863,15 +863,15 @@
   ]
  },
  "srgb_encode": {
-  "source": "e73f127f7fb8b4496e987d54862a0d6db098931a207ba9983814fb94b6e93986",
+  "source": "8c87e73e496f228434e2f45f5691bae7255dd96ee53cda46c866af8e75cf97b0",
   "targets": {
    "certmath.wgsl": "8b96d598fd1758e442abfa04c9b8a10a18de0da7a2b6bd66166a4577b1d15c08",
    "certmath.metal": "73f1efa6eacc1dcd600a4495fb56415a5cf0dc6ebf28bda72af5915f4f3516e4",
-   "certmath.h": "e73f127f7fb8b4496e987d54862a0d6db098931a207ba9983814fb94b6e93986",
+   "certmath.h": "8c87e73e496f228434e2f45f5691bae7255dd96ee53cda46c866af8e75cf97b0",
    "certmath.rs": "e59bd3f3f9c723cb1c53b2ec49d7a7fbe861caa029079e5b920ce236e726d675",
    "CertMath.swift": "15750e387bd1b2e74f70e264eb05be48eee005556df166d71eaabb6758178b6f"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "9fd57df60d180b22",
   "inputs": 4294967296,
@@ -897,15 +897,15 @@
   ]
  },
  "srgb_decode": {
-  "source": "9590d7d27dcd487a3de59f039f2021e18d7525d2ed4003e2de3903e2dae4f3c6",
+  "source": "378ba609a5651ad080bd5e2d1a5e61f30ca5ecc0ef3286dbc79527485421b3f6",
   "targets": {
    "certmath.wgsl": "2417e4f2af1f2c6c36f1028142323bafb3cfb44928e345b8539088fb4b024556",
    "certmath.metal": "e3131b20c81e60f1f0857cc9a8acceed6d445d4f90ee326d07b76749929093d9",
-   "certmath.h": "9590d7d27dcd487a3de59f039f2021e18d7525d2ed4003e2de3903e2dae4f3c6",
+   "certmath.h": "378ba609a5651ad080bd5e2d1a5e61f30ca5ecc0ef3286dbc79527485421b3f6",
    "certmath.rs": "223eaee590ef1d2c270550418bb695a323076170ca84703ee50481d854ca1aba",
    "CertMath.swift": "ee9b3ff4d9be20a942d16c825b751e0d26d45c2945349b676b812a0266fb4a03"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "51a61ae6f85aff8c",
   "inputs": 4294967296,
@@ -931,15 +931,15 @@
   ]
  },
  "erf": {
-  "source": "f50838ac00f974f5a7c2010844072555a74d1315a52528c35105862796b04ff8",
+  "source": "c80f99b785ca4b3254623092a535bafab914f866e8f7627b1727fd411cd27904",
   "targets": {
    "certmath.wgsl": "bc2d610e9f661ca353a5ce1fca684ce9035a8b0f432d64dc20aedabbb1aa873d",
    "certmath.metal": "49959df13b9d333464e0068cfb2e4c0c3b027ea040018b987af0832476eab499",
-   "certmath.h": "f50838ac00f974f5a7c2010844072555a74d1315a52528c35105862796b04ff8",
+   "certmath.h": "c80f99b785ca4b3254623092a535bafab914f866e8f7627b1727fd411cd27904",
    "certmath.rs": "7350ad9e54886946633b5e70bb1e084bddc5bb5d9bbea63cf736d54431bd99f7",
    "CertMath.swift": "a7070be3448d9d5fccc4cd6a2adecbc1a920b2a04b786347bc955134c9c055eb"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "320a8a903b8e088c",
   "inputs": 4294967296,
@@ -965,15 +965,15 @@
   ]
  },
  "erfc": {
-  "source": "ac08b055c021e597db632c188e6deb5e79b7e18c8e2486145bb26f6022937e29",
+  "source": "3f6f0c4b35fc5761378f8a578c21f81156d4e35a11b083426faed58c82b9b435",
   "targets": {
    "certmath.wgsl": "15665006480e5a68e7d847c12ef9fe3980301022d1c61f90e1d6d34b5dd8893d",
    "certmath.metal": "949d0bae26b471b2d1f7c3c95c5d2b885cfe735bb4a801ba0e8a752cebc4511b",
-   "certmath.h": "ac08b055c021e597db632c188e6deb5e79b7e18c8e2486145bb26f6022937e29",
+   "certmath.h": "3f6f0c4b35fc5761378f8a578c21f81156d4e35a11b083426faed58c82b9b435",
    "certmath.rs": "569fadf0c21e82a0b336ace163c8caf3542e3832d4741e689cf644244dfe72d5",
    "CertMath.swift": "66b287d13fb43a7671437e254c3b3a48e195651eaf41f78fa8d90dfbea37755d"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "114de152a77eb24e",
   "inputs": 4294967296,
@@ -999,15 +999,15 @@
   ]
  },
  "erfinv": {
-  "source": "7b0b06a545b9e2b18099142149da3e20f092a95654c78cde33b4a073ab3de3ab",
+  "source": "84bb1d63aa748791d3216e095de6ce64c473ef8b5f1fe19107714b4b998dc903",
   "targets": {
    "certmath.wgsl": "866092dadb4775f2fb6d5614bb91229d63aaf40abcaa82e9d98d355f93459b46",
    "certmath.metal": "1f7ac1ff6abee07cbf0d9d4434931039f7f969464447eb17caecc02a3423d599",
-   "certmath.h": "7b0b06a545b9e2b18099142149da3e20f092a95654c78cde33b4a073ab3de3ab",
+   "certmath.h": "84bb1d63aa748791d3216e095de6ce64c473ef8b5f1fe19107714b4b998dc903",
    "certmath.rs": "b06ed35faee0003b327ca7e9dc1b7c12ec99d62289ff147994a331c1cd1c8f98",
    "CertMath.swift": "56b243ac05061d9d7bdee2296b8244ef1b02ec6b4fcaabede6f39fdf3a318fb8"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "2af84c8e8d59a2b4",
   "inputs": 4294967296,
@@ -1033,15 +1033,15 @@
   ]
  },
  "ndtri": {
-  "source": "666c2d73efb3aefa2cc804af926d7a468459e2905059ab683b15ecfc7fd378a3",
+  "source": "b4bb48d61592816def732e665cabd0e6a5e34cbcfc6614d5771ac4220b7b2942",
   "targets": {
    "certmath.wgsl": "90b4663ee67264db26a8a9cb16d44c931cb161c242f1660cbcb3d3eca6ee371e",
    "certmath.metal": "d33b8ddc8e3186feeec8c0e3196c6cdc41fe6bb6bdce9d960a586de0e59839a6",
-   "certmath.h": "666c2d73efb3aefa2cc804af926d7a468459e2905059ab683b15ecfc7fd378a3",
+   "certmath.h": "b4bb48d61592816def732e665cabd0e6a5e34cbcfc6614d5771ac4220b7b2942",
    "certmath.rs": "30723b8daaba905baf3777023eb155ab9160cbcb2fb5cfa70c2f6b16b9edbf7b",
    "CertMath.swift": "d8271fcda6b501704c27e5e795df9894b1d79ce0c66cedbebc1dbefb2e96483c"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "269249a077671765",
   "inputs": 4294967296,
@@ -1067,15 +1067,15 @@
   ]
  },
  "sigmoid": {
-  "source": "7674a76589a65764c90054d563dd1bc1fcd680f97664d2a49b63e496cf3965af",
+  "source": "a30e499fa1a1cf0cbab7a4dd5884b88618c6eb29b8c4fca7f81070a446e1eba7",
   "targets": {
    "certmath.wgsl": "88bb560abf4a4853e82343346860dbfcfd0bc8010192af3316ca07533acb3709",
    "certmath.metal": "677504f238959b66d6424445a750c6f7ac80f72a8e002426b04e41937b77d185",
-   "certmath.h": "7674a76589a65764c90054d563dd1bc1fcd680f97664d2a49b63e496cf3965af",
+   "certmath.h": "a30e499fa1a1cf0cbab7a4dd5884b88618c6eb29b8c4fca7f81070a446e1eba7",
    "certmath.rs": "174ec187ce9756be57bbdabe69b0d951a53a7b4dea5f87b361f06ba19fafeb5e",
    "CertMath.swift": "d9ce5bdce642310b30dc076bd5eeb40780196812e8be63e109179d984ff21e0f"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "8cedc6d30af49d76",
   "inputs": 4294967296,
@@ -1101,15 +1101,15 @@
   ]
  },
  "silu": {
-  "source": "55f668308c561b248e569093dabb010f0b61e4631989f20911f78550918df64e",
+  "source": "c9914cbc2306edfd299932db54947cd8f5618d87b93abe82bdf6ae84cf748097",
   "targets": {
    "certmath.wgsl": "bc8d927151e99bf7ca84c44311fe78b116aaa5ac357c088a0dfff4db0742c009",
    "certmath.metal": "c69570644bc554ae1606e97d41266851a4e1ca8d2ef9c0573aedc887bc17f275",
-   "certmath.h": "55f668308c561b248e569093dabb010f0b61e4631989f20911f78550918df64e",
+   "certmath.h": "c9914cbc2306edfd299932db54947cd8f5618d87b93abe82bdf6ae84cf748097",
    "certmath.rs": "dd022015a15230e44bbd5f4bd627c465b7523bb99167940886ac27156a0e0bd9",
    "CertMath.swift": "be2e0e51f656dd550cd56a63b71039091d28db3e6498590270e738e47b581912"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "4be2ef3dc3d2b126",
   "inputs": 4294967296,
@@ -1135,15 +1135,15 @@
   ]
  },
  "gelu": {
-  "source": "c01dae437a1e426f965abf46fbeff4f091f2e5b46e0e9891a70ab7155a24e836",
+  "source": "307dd3f054fda696b5e561b46402edf98d35f800001d545f74d81d8491715c82",
   "targets": {
    "certmath.wgsl": "3c9491b459a08bc092234ced46ac21f704eaa86f441f481de7d4ebeb61f3ca80",
    "certmath.metal": "0e6bc4c2a3541230c2ec6f00046892771573041a510b3662302dc3c3c5537fe4",
-   "certmath.h": "c01dae437a1e426f965abf46fbeff4f091f2e5b46e0e9891a70ab7155a24e836",
+   "certmath.h": "307dd3f054fda696b5e561b46402edf98d35f800001d545f74d81d8491715c82",
    "certmath.rs": "b3fb6b63e58aafa2eb3f31973c74ccdc5aa9e807b3336c8123018a4c29ad19b7",
    "CertMath.swift": "067525d2574ea2691aaa9ae842119e50a21f7a9cd2d229d639fb269cf7a75f1b"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "86e4b8a88d088b5f",
   "inputs": 4294967296,
@@ -1169,15 +1169,15 @@
   ]
  },
  "softplus": {
-  "source": "1926176be1415b2bcafbf125b6c550b74455502d91a58f771870020e99d46a34",
+  "source": "5e3987f75e5d47b42310032fdb2f7f461a29d7388313fca7d8af2df6196fd532",
   "targets": {
    "certmath.wgsl": "3085bba4049f889e490bacf1ed0636b8c0933c53f3b5e88289d0fc76367f8ea0",
    "certmath.metal": "44f85c99b3cf85c197a496a3193f28bd0f5f2be7483303887db1228e347232ea",
-   "certmath.h": "1926176be1415b2bcafbf125b6c550b74455502d91a58f771870020e99d46a34",
+   "certmath.h": "5e3987f75e5d47b42310032fdb2f7f461a29d7388313fca7d8af2df6196fd532",
    "certmath.rs": "e64eb9a550cd5bb4dae03b25a580b19bbe596967e6f38813d80bcbf2e5ddfb9c",
    "CertMath.swift": "15ee0f2c06347a5402fb41a7ddadb925eee7ef775c154ad8e0e41b9213c9c61d"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "3d50e848d81f27c1",
   "inputs": 4294967296,
@@ -1203,15 +1203,15 @@
   ]
  },
  "lgamma": {
-  "source": "037542fca175c5fcf08da22ecbf0657d0d725d1f02a8a9611763143bd1cdf3f2",
+  "source": "a3053629ea08689e4bb2d49537164e396d8b74010c8d6948252c168f7a641545",
   "targets": {
    "certmath.wgsl": "c1731bda19a66763006cdbae81d6fdb2a782d87720b052b3a098ad0ca404a80b",
    "certmath.metal": "9c000ae5d669281b43392a21985525eedafa94ca32f30b4ac44580606df3e08a",
-   "certmath.h": "037542fca175c5fcf08da22ecbf0657d0d725d1f02a8a9611763143bd1cdf3f2",
+   "certmath.h": "a3053629ea08689e4bb2d49537164e396d8b74010c8d6948252c168f7a641545",
    "certmath.rs": "fa720c422f649135f07b69e73455e493e6c4e54c8623cf5a21a9fa0b402aafc8",
    "CertMath.swift": "0ea70771c864b5ba926d3040bf22421d583939961d5175a08807224c17e5ebfd"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "d07c5f8b01ae3c91",
   "inputs": 4294967296,
@@ -1237,15 +1237,15 @@
   ]
  },
  "digamma": {
-  "source": "8019a5ac16de8659cf74a2f83d21ffd2a4f85139c4861ce048b396fe3696df77",
+  "source": "54856ff2856b44324ce6c0730676c21398c8206a4731bf0fd217a638c73c1b69",
   "targets": {
    "certmath.wgsl": "2d7ef59feabf8d838e1584dcabeb9bc0aa0884b56879bce334937ce18685ca34",
    "certmath.metal": "833812647251227bbc3cdfe091f047e25b4cc4b198ccd7ad0c970188021beea1",
-   "certmath.h": "8019a5ac16de8659cf74a2f83d21ffd2a4f85139c4861ce048b396fe3696df77",
+   "certmath.h": "54856ff2856b44324ce6c0730676c21398c8206a4731bf0fd217a638c73c1b69",
    "certmath.rs": "bd866aa2f196736602929e3afbe7096e2c5cc9f46888828ede75d75e97a67f11",
    "CertMath.swift": "14f49cf391d4ace540a6dbca6f16c4cf1feccb66f8ff352a1d890240048062d4"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "49f7439048544e0d",
   "inputs": 4294967296,
@@ -1271,15 +1271,15 @@
   ]
  },
  "lambert_w0": {
-  "source": "9d1efc0b1bff4ef946868f51dba665a13243e93ac1e450353d64e36e820d0e16",
+  "source": "7c782154ec9483cb4e742e6a8dbcdbbc340aa2c96279a0ff0c6e60a60107b482",
   "targets": {
    "certmath.wgsl": "d942c5d7cce85bc01aeda13498ebc644089aedea03ede6e8990ae4e4165e06ca",
    "certmath.metal": "ae08c27ba7f21fb300e4c5d0e74d348beb5c367ec700d892faadfff1eb46008e",
-   "certmath.h": "9d1efc0b1bff4ef946868f51dba665a13243e93ac1e450353d64e36e820d0e16",
+   "certmath.h": "7c782154ec9483cb4e742e6a8dbcdbbc340aa2c96279a0ff0c6e60a60107b482",
    "certmath.rs": "40ba3ffa98551883dac3a261d6a9006de94583deae24e817afa0d043f50962a1",
    "CertMath.swift": "151cc1a2393be0d750a6bb97212d7e62a611177f68bc98b99147b9c2b6ddd13c"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "349326042edc8ea3",
   "inputs": 4294967296,
@@ -1305,15 +1305,15 @@
   ]
  },
  "bessel_i0": {
-  "source": "eb9b02e9eb5d30d075b88614414249fb490e1782d366a90b8c45aaf39147952f",
+  "source": "fa432c0fa7f19161b74e53471cdbece3d2d33a0e6a01242d0e67bd4910a76793",
   "targets": {
    "certmath.wgsl": "f27b8ab30522607967a20799763aedfeaa4ed8c3f4ae7ea686e60211237be1c3",
    "certmath.metal": "7d142b6c4dbb6b89eda45c00408932bf418fde252b0138712d0b7f4b8f320ccb",
-   "certmath.h": "eb9b02e9eb5d30d075b88614414249fb490e1782d366a90b8c45aaf39147952f",
+   "certmath.h": "fa432c0fa7f19161b74e53471cdbece3d2d33a0e6a01242d0e67bd4910a76793",
    "certmath.rs": "51364a52ec675f6b14b8599c771b77832e5b724986fa6d9567326c5f56b87141",
    "CertMath.swift": "aed3aaaa7e39f4a77298f1d09523776e52ae89f167875ca90aba2b391c43f38c"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "eecf665c2b93575e",
   "inputs": 4294967296,
@@ -1339,15 +1339,15 @@
   ]
  },
  "bessel_j0": {
-  "source": "7d74fa9b3f9a3253ef2f721fce6903d56f9225349a83eb9e47ba7f3456ba744a",
+  "source": "960115c83364d6d1c5c2c40f56c5e532c9e234ddef6905922a7e54fcd91c8db7",
   "targets": {
    "certmath.wgsl": "d62f151aec45a4e1ad4103df6f89f1f5731f480c8c386906f857f7ee99593f4b",
    "certmath.metal": "06e1959a0151a2d8ad74583827cd3883c383d845ce00dcdb5b1a1444d0b3dc92",
-   "certmath.h": "7d74fa9b3f9a3253ef2f721fce6903d56f9225349a83eb9e47ba7f3456ba744a",
+   "certmath.h": "960115c83364d6d1c5c2c40f56c5e532c9e234ddef6905922a7e54fcd91c8db7",
    "certmath.rs": "1f800a30bba91b414607c0e4a53dd524a9a1e89d4a8b7f8f3646eb1e8b72eb69",
    "CertMath.swift": "6f459544b1d489e70022b289741cefb42f3d6357406fe13dbd0ae46146aaf2f8"
   },
-  "prover": "0de607476bb4e36f92873d6485e15c4de61cb177b852721ad9c90cca716a1dde",
+  "prover": "00b5ffac0bb428a7573c3b79058ed586ff8dc0c4d1f9c680164b9876ba169bd4",
   "environment": "90a9bea5",
   "digest": "2c5feec4935e302a",
   "inputs": 4294967296,

@@ -37,7 +37,7 @@ python3 -m certmath subset wgsl exp tanh --out my_math.wgsl
 
 C subsets can be included together, and with the full `certmath.h`, in one translation unit, provided all come from the same certmath version.
 
-**Compilers:** the C header needs GCC or Clang (including Apple Clang and `clang-cl`), as C99 or C++; Microsoft's `cl.exe` is not supported, because the header uses `__builtin_clz`. Under `nvcc` every function is `__device__` code, so call it from kernels and not from host code. Rust needs 1.65 or later. In Swift, `import Foundation` brings in functions with the same names, so write `CertMath.exp(x)` there. The unrelated PyPI project `certmath-c99` is not part of this one.
+The C header uses C99 or C++11 with `uint32_t` and `uint64_t`. It counts leading zeros with width-adjusted GCC or Clang builtins when available and has a portable fallback. Under `nvcc` every function is `__device__` code, so call it from kernels. Rust needs 1.65 or later. In Swift, `import Foundation` brings in functions with the same names, so write `CertMath.exp(x)` there. The unrelated PyPI project `certmath-c99` is not part of this one.
 
 ### `_bits` Guarantee vs. Float Wrappers
 
@@ -52,7 +52,7 @@ C subsets can be included together, and with the full `certmath.h`, in one trans
 `python3 -m certmath prove` checks every function on all **4,294,967,296** binary32 bit patterns in two stages:
 
 1. **Double-precision screening (`certmath/prove.c`):** each output is compared with a `binary64` reference: the host's `libm`, or for `srgb_*`, `sinpi`/`cospi`, `sigmoid`, `silu`, `gelu`, `softplus`, negative `lgamma`, `digamma` and `bessel_i0` a formula in `prove.c` on top of it. An input passes only if everything within the reference's error budget rounds to that same output. For the inverse functions `erfinv`, `ndtri` and `lambert_w0`, the check is that the input lies between the forward function's values at the two edges of the output's rounding cell, by more than the budget.
-2. **Settlement of every borderline input (`certmath/prove.py`):** in exact rational arithmetic (`Fraction`) for `sqrt`, `rsqrt`, `cbrt`, the straight sRGB segments and explicit rational-answer points (with remaining exact rational values such as `cos(0)` and `srgb_*(±1)` settled via multiprecision agreement); otherwise with `mpmath` at 200, 400 and 800 bits, where two successive precisions must agree and an unresolved near-tie is an error. `asin`, `acos`, `atan`, `erfinv`, `ndtri` and `lambert_w0` must also pass a forward check at both edges of the rounding cell.
+2. **Settlement of every borderline input (`certmath/prove.py`).** The prover uses exact rational arithmetic (`Fraction`) for `sqrt`, `rsqrt`, `cbrt`, the straight sRGB segments and special points including `cos(±0)`, `srgb_encode(±1)` and `srgb_decode(±1)`. Otherwise it uses `mpmath` at 200, 400 and 800 bits. Two successive precisions must agree, and an unresolved near-tie is an error. Multiprecision results for `asin`, `acos`, `atan`, `erfinv`, `ndtri` and `lambert_w0` must also pass a forward check at both edges of the rounding cell. The certificate's `settled_exactly` count includes both settlement methods.
 
 ### What you have to trust
 

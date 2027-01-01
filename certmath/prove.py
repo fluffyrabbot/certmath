@@ -4,8 +4,8 @@
 or for the inverse functions `erfinv`, `ndtri` and `lambert_w0` a containment test at the two edges of
 the answer's rounding cell. Each input it cannot decide ("near") is settled here by `exact`:
 
-1. Exactly, in rationals (`Fraction`): `sqrt`, `rsqrt`, `cbrt`, the straight sRGB segments, and every
-   point where the true value is rational (integer powers, exact logarithms, half turns, zeros, ones).
+1. Exactly, in rationals (`Fraction`): `sqrt`, `rsqrt`, `cbrt`, the straight sRGB segments, and
+   special points such as integer powers, exact logarithms, half turns, zeros and ones.
 2. Otherwise in multi-precision floating point (`mpmath.mp`) at 200, 400 and 800 bits. An answer counts
    only when two successive precisions agree on it, their values differ by far less than the distance to
    the nearest rounding boundary, and that distance is at least 2^-100 ULP (2^-200, 2^-400 at the higher
@@ -20,11 +20,18 @@ inputs, and is not used.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import ExitStack
 from fractions import Fraction
+from pathlib import Path
+import re
 import subprocess
 import tempfile
-from pathlib import Path
+from typing import BinaryIO, NamedTuple
+
+from .emit import C, render
+from .functions import FUNCTIONS
 
 NAN, INF, SIGN, ONE = 0x7FC00000, 0x7F800000, 0x80000000, 0x3F800000
 INVERSES = ("asin", "acos", "atan", "erfinv", "ndtri", "lambert_w0")
@@ -70,14 +77,14 @@ def _round_fraction_f32(val: Fraction, sign_if_zero: int = 0) -> int:
 
 
 def _cell_midpoints(bits_val: int) -> tuple[Fraction, Fraction]:
-    """Exact rational endpoints [m_lo, m_hi] of the binary32 rounding cell for finite bits_val."""
+    """Exact rational boundaries of the rounding cell. At zero the sign selects the half-cell."""
     sign = bits_val >> 31
     mag = bits_val & 0x7FFFFFFF
     assert mag < 0x7F800000
     f = _f32_to_fraction(bits_val)
     if mag == 0:
         step = Fraction(1, 1 << 150)
-        return -step, step
+        return (-step, Fraction(0)) if sign else (Fraction(0), step)
     if sign == 0:
         prev_f = _f32_to_fraction(mag - 1)
         next_f = _f32_to_fraction(mag + 1) if mag + 1 < 0x7F800000 else f + Fraction(1 << 104, 1)
@@ -159,8 +166,10 @@ def _exact_algebraic(name: str, x: int, f: Fraction) -> int | None:
 def _exact_point(name: str, x: int, f: Fraction) -> int | None:
     """Bits where the true value is rational or infinite, which no finite precision could tell from a tie."""
     zero, integer = f == 0, f.denominator == 1
-    if name in ("exp", "exp2", "exp10", "cosh", "bessel_i0", "bessel_j0", "erfc") and zero:
+    if name in ("exp", "exp2", "exp10", "cos", "cosh", "bessel_i0", "bessel_j0", "erfc") and zero:
         return ONE
+    if name in ("srgb_encode", "srgb_decode") and abs(f) == 1:
+        return x
     if name in ("expm1", "log1p", "sin", "tan", "asin", "atan", "sinh", "tanh", "asinh", "atanh", "erf",
                 "erfinv", "silu", "gelu", "lambert_w0") and zero:
         return x
@@ -359,10 +368,15 @@ def exact(name: str, x: int) -> int:
     raise ArithmeticError(f"{name}({x:#x}): unresolved near-tie at {TIERS[-1][0]} bits")
 
 
-def build(directory: str, generated: Path = GENERATED) -> str:
-    out = f"{directory}/prove"
-    subprocess.run(["cc", "-O3", "-std=c11", "-Wall", "-Werror", "-ffp-contract=off", "-I", str(generated),
-                    str(HERE / "prove.c"), "-o", out, "-lm", "-lpthread"], check=True)
+def build(directory: str, *, prover_c: bytes | None = None) -> str:
+    """Compile a private snapshot from the same in-memory recipes used for the certificate hashes."""
+    snapshot = Path(directory)
+    (snapshot / C.file).write_text(render(C, FUNCTIONS), encoding="utf-8", newline="\n")
+    source = snapshot / "prove.c"
+    source.write_bytes(prover_c if prover_c is not None else (HERE / "prove.c").read_bytes())
+    out = str(snapshot / "prove")
+    subprocess.run(["cc", "-O3", "-std=c11", "-Wall", "-Werror", "-ffp-contract=off", "-I", directory,
+                    source, "-o", out, "-lm", "-lpthread"], check=True)
     return out
 
 
@@ -373,49 +387,135 @@ def validate_step_and_threads(step: int, threads: int) -> None:
         raise ValueError(f"threads must be in [1, 16], got {threads!r}")
 
 
-def _check_near_batch(args: tuple[str, list[tuple[int, int]]]) -> list[str]:
+# The wire format is the exact ASCII output of prove.c, including each terminating newline.
+BAD_EXAMPLES = 8
+NEAR_BATCH = 64
+_COUNT = rb"(0|[1-9][0-9]{0,8})"
+_DIGEST = re.compile(rb"digest ([0-9]|1[0-5]) ([0-9a-f]{16}) " + b" ".join([_COUNT] * 3) + rb"\n")
+_NEAR = re.compile(rb"near ([0-9a-f]{8}) ([0-9a-f]{8})\n")
+_BAD = re.compile(rb"bad ([0-9a-f]{8}) ([0-9a-f]{8}) [0-9a-f]{8}\n")
+
+
+class Chunk(NamedTuple):
+    digest: str
+    checked: int
+    bad_count: int
+    near_count: int
+
+
+def _read_chunks(stream: BinaryIO, name: str, first: int, count: int, step: int,
+                 on_near: Callable[[int, int], None] | None, examples: list[str] | None) -> list[Chunk]:
+    """Workers interleave, but within each chunk inputs increase and the digest comes last."""
+    batch = range(first, first + count)
+    expected = ((1 << 28) + step - 1) // step
+    chunks: dict[int, Chunk] = {}
+    last = [-1] * 16
+    bad_lines, near_lines = [0] * 16, [0] * 16
+    while line := stream.readline(64):           # even a missing newline cannot grow the buffer
+        if match := _DIGEST.fullmatch(line):
+            c = int(match[1])
+            if c not in batch or c in chunks:
+                raise RuntimeError(f"{name}: unexpected or duplicate digest for chunk {c}")
+            checked, bad, near = map(int, match.groups()[2:])
+            if checked != expected or bad + near > checked:
+                raise RuntimeError(f"{name}: invalid totals for chunk {c}: {line!r}")
+            if bad_lines[c] != min(bad, BAD_EXAMPLES) or near_lines[c] != near:
+                raise RuntimeError(f"{name}: record counts disagree with digest for chunk {c}")
+            chunks[c] = Chunk(match[2].decode("ascii"), checked, bad, near)
+            continue
+
+        near_record = _NEAR.fullmatch(line)
+        match = near_record or _BAD.fullmatch(line)
+        if not match:
+            raise RuntimeError(f"{name}: malformed prover record: {line!r}")
+        x = int(match[1], 16)
+        c, offset = divmod(x, 1 << 28)
+        if c not in batch or c in chunks or x <= last[c] or offset % step:
+            raise RuntimeError(f"{name}: unexpected input {x:08x} for chunk {c}")
+        last[c] = x
+        if near_record:
+            near_lines[c] += 1
+            if on_near is not None:
+                on_near(x, int(match[2], 16))
+        else:
+            bad_lines[c] += 1
+            if bad_lines[c] > BAD_EXAMPLES:
+                raise RuntimeError(f"{name}: too many bad examples for chunk {c}")
+            if examples is not None and len(examples) < BAD_EXAMPLES:
+                examples.append(match[1].decode("ascii"))
+    if missing := set(batch) - chunks.keys():
+        raise RuntimeError(f"{name}: missing digest for chunks {sorted(missing)}")
+    return [chunks[c] for c in batch]
+
+
+def run_chunks(binary: str, name: str, first: int, count: int, step: int, *,
+               on_near: Callable[[int, int], None] | None = None, examples: list[str] | None = None) -> list[Chunk]:
+    """Stream and reconcile one invocation of the C screen. Fingerprint-only callers omit on_near."""
+    command = [binary, name, str(first), str(count), str(step)]
+    with subprocess.Popen(command, stdout=subprocess.PIPE) as worker:
+        assert worker.stdout is not None
+        try:
+            chunks = _read_chunks(worker.stdout, name, first, count, step, on_near, examples)
+        except BaseException:
+            worker.kill()                       # do not wait for the rest of a failed sweep
+            raise
+        if worker.wait():
+            raise subprocess.CalledProcessError(worker.returncode, command)
+    return chunks
+
+
+def _check_near_batch(args: tuple[str, list[tuple[int, int]]]) -> tuple[int, list[str]]:
     name, pairs = args
-    return [f"{x:08x}" for x, y in pairs if exact(name, x) != y]
+    wrong, examples = 0, []
+    for x, y in pairs:
+        if exact(name, x) != y:
+            wrong += 1
+            if len(examples) < BAD_EXAMPLES:
+                examples.append(f"{x:08x}")
+    return wrong, examples
 
 
 def prove(name: str, step: int = 1, threads: int = 8, binary: str | None = None,
           pool: ProcessPoolExecutor | None = None) -> dict:
     """Check one function on every `step`-th float. Returns its certificate."""
     validate_step_and_threads(step, threads)
-    with tempfile.TemporaryDirectory() as tmp:
-        binary = binary or build(tmp)
-        lines = []
-        for first in range(0, 16, threads):
-            run = subprocess.run([binary, name, str(first), str(min(threads, 16 - first)), str(step)],
-                                 check=True, capture_output=True, text=True)
-            lines += [line.split() for line in run.stdout.splitlines()]
-    near = [(int(x, 16), int(y, 16)) for kind, x, y, *_ in lines if kind == "near"]
-    wrong = [x for kind, x, *_ in lines if kind == "bad"]
-    if near:
-        if threads > 1 and len(near) >= 256:
-            batch = max(64, (len(near) + threads * 4 - 1) // (threads * 4))
-            tasks = [(name, near[i:i + batch]) for i in range(0, len(near), batch)]
-            if pool is not None:
-                for bad_batch in pool.map(_check_near_batch, tasks):
-                    wrong.extend(bad_batch)
+    results: list[Chunk] = []
+    examples: list[str] = []
+    pending: list[tuple[int, int]] = []
+    wrong = 0
+    with ExitStack() as stack:
+        if binary is None:
+            binary = build(stack.enter_context(tempfile.TemporaryDirectory()))
+
+        def settle() -> None:
+            nonlocal pool, wrong
+            if threads > 1 and len(pending) >= 4 * NEAR_BATCH:
+                if pool is None:
+                    pool = stack.enter_context(ProcessPoolExecutor(max_workers=threads))
+                tasks = ((name, pending[i:i + NEAR_BATCH]) for i in range(0, len(pending), NEAR_BATCH))
+                answers = pool.map(_check_near_batch, tasks)
             else:
-                with ProcessPoolExecutor(max_workers=threads) as local_pool:
-                    for bad_batch in local_pool.map(_check_near_batch, tasks):
-                        wrong.extend(bad_batch)
-        else:
-            wrong.extend(_check_near_batch((name, near)))
-    chunk_map: dict[int, str] = {}
-    for parts in lines:
-        if parts and parts[0] == "digest":
-            c = int(parts[1])
-            if c in chunk_map:
-                raise RuntimeError(f"duplicate chunk {c} for {name}")
-            chunk_map[c] = parts[2]
-    if set(chunk_map) != set(range(16)):
-        raise RuntimeError(f"incomplete chunk set for {name}: got {sorted(chunk_map)}")
-    chunks = [chunk_map[c] for c in range(16)]
-    return {"digest": add(chunks), "inputs": sum(-(-(1 << 28) // step) for _ in chunks), "wrong": len(wrong),
-            "settled_exactly": len(near), "chunks": chunks, **({"examples": wrong[:8]} if wrong else {})}
+                answers = [_check_near_batch((name, pending))]
+            for errors, inputs in answers:
+                wrong += errors
+                examples.extend(inputs[:BAD_EXAMPLES - len(examples)])
+            pending.clear()
+
+        def on_near(x: int, y: int) -> None:
+            pending.append((x, y))
+            if len(pending) == 4 * threads * NEAR_BATCH:  # bound both queued work and returned results
+                settle()
+
+        for first in range(0, 16, threads):
+            results.extend(run_chunks(binary, name, first, min(threads, 16 - first), step,
+                                      on_near=on_near, examples=examples))
+        if pending:
+            settle()
+    chunks = [r.digest for r in results]
+    wrong += sum(r.bad_count for r in results)
+    return {"digest": add(chunks), "inputs": sum(r.checked for r in results), "wrong": wrong,
+            "settled_exactly": sum(r.near_count for r in results), "chunks": chunks,
+            **({"examples": examples} if wrong else {})}
 
 
 def add(digests: list[str]) -> str:

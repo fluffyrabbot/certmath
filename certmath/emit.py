@@ -262,12 +262,21 @@ inline ulong certmath_internal_mulhi32(ulong a, uint b) {
 
 C_GUARD = "CERTMATH_H"
 
+# If int is wider than 32 bits, uint32_t promotes to signed int. Keep the calculation
+# unsigned and truncate each wrapping operation before its result enters a larger expression.
+_C_WRAPPING = {
+    f"{op}.u32": "((uint32_t)((certmath_internal_uint)({0}) " + symbol + " {1}))"
+    for op, symbol in (("add", "+"), ("sub", "-"), ("mul", "*"), ("shl", "<<"))
+}
+
 C = Target(
     id="c",
     file="certmath.h",
     types={U32: "uint32_t", U64: "uint64_t", BOOL: "bool"},
-    literal={U32: "{v}u", U64: "{v}ull"},
-    ops=_c_family("uint32_t", "uint64_t") | {"clz.u64": "certmath_internal_clz64({0})"},
+    literal={U32: "UINT32_C({v})", U64: "{v}ull"},
+    ops=_c_family("uint32_t", "uint64_t") | _C_WRAPPING | {
+        "not.u32": "((uint32_t)~(certmath_internal_uint)({0}))", "clz.u64": "certmath_internal_clz64({0})",
+    },
     signature="CERTMATH_INTERNAL_FN {ret} {name}({params}) {{", param="{t} {n}", let="const {t} {n} = {e};", ret="return {e};",
     table="CERTMATH_INTERNAL_TABLE {t} {n}[{c}] = {{\n{v}\n}};",
     wrapper="""CERTMATH_INTERNAL_FN float {name}(float x) {{
@@ -278,9 +287,10 @@ C = Target(
     return x;
 }}""",
     prelude=_note("// ") + """
-// C99 or C++ with GCC or Clang, or CUDA, where everything here is __device__ code.
+// C99, C++11 or CUDA, where everything here is __device__ code.
 #ifndef """ + C_GUARD + """
 #define """ + C_GUARD + """
+#include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -291,15 +301,17 @@ C = Target(
 #ifdef __CUDACC__
 #define CERTMATH_INTERNAL_FN __device__ static inline
 #define CERTMATH_INTERNAL_TABLE __device__ static const
-#define CERTMATH_INTERNAL_CLZ(x) __clz((int)(x))
-#elif defined(__GNUC__) || defined(__clang__)
+#else
 #define CERTMATH_INTERNAL_FN static inline
 #define CERTMATH_INTERNAL_TABLE static const
-#define CERTMATH_INTERNAL_CLZ(x) __builtin_clz(x)
-#else
-#error "certmath needs GCC, Clang or CUDA (it uses __builtin_clz); MSVC cl.exe is not supported, clang-cl is"
 #endif""",
     helpers=(
+        ("certmath_internal_uint", """
+#if UINT_MAX > 0xffffffffu
+typedef unsigned int certmath_internal_uint;
+#else
+typedef uint32_t certmath_internal_uint;
+#endif"""),
         ("certmath_internal_mulhi", """
 CERTMATH_INTERNAL_FN uint64_t certmath_internal_mulhi(uint64_t a, uint64_t b) {
     const uint32_t al = (uint32_t)a, ah = (uint32_t)(a >> 32), bl = (uint32_t)b, bh = (uint32_t)(b >> 32);
@@ -310,15 +322,34 @@ CERTMATH_INTERNAL_FN uint64_t certmath_internal_mulhi32(uint64_t a, uint32_t b) 
     return (uint64_t)(uint32_t)(a >> 32) * b + ((uint64_t)(uint32_t)a * b >> 32);
 }"""),
         ("certmath_internal_clz", """
+#ifdef __CUDACC__
+#define CERTMATH_INTERNAL_CLZ(x) __clz((int)(x))
+#elif (defined(__GNUC__) || defined(__clang__)) && UINT_MAX >= 0xffffffffu
+#define CERTMATH_INTERNAL_CLZ(x) ((uint32_t)__builtin_clz((unsigned int)(x)) - (uint32_t)(sizeof(unsigned int) * CHAR_BIT - 32))
+#elif (defined(__GNUC__) || defined(__clang__)) && ULONG_MAX >= 0xfffffffful
+#define CERTMATH_INTERNAL_CLZ(x) ((uint32_t)__builtin_clzl((unsigned long)(x)) - (uint32_t)(sizeof(unsigned long) * CHAR_BIT - 32))
+#else
+CERTMATH_INTERNAL_FN uint32_t certmath_internal_clz32(uint32_t x) {
+    if (!x) return 32;
+    uint32_t n = 31;
+    if (x >> 16) { n -= 16; x >>= 16; }
+    if (x >> 8) { n -= 8; x >>= 8; }
+    if (x >> 4) { n -= 4; x >>= 4; }
+    if (x >> 2) { n -= 2; x >>= 2; }
+    return n - (x >> 1);
+}
+#define CERTMATH_INTERNAL_CLZ(x) certmath_internal_clz32(x)
+#endif
 CERTMATH_INTERNAL_FN uint32_t certmath_internal_clz(uint32_t x) {
-    return x ? (uint32_t)CERTMATH_INTERNAL_CLZ(x) : 32u;
+    return x ? (uint32_t)CERTMATH_INTERNAL_CLZ(x) : UINT32_C(32);
 }"""),
         ("certmath_internal_clz64", """
 CERTMATH_INTERNAL_FN uint32_t certmath_internal_clz64(uint64_t x) {
-    return x >> 32 ? certmath_internal_clz((uint32_t)(x >> 32)) : 32u + certmath_internal_clz((uint32_t)x);
+    return x >> 32 ? certmath_internal_clz((uint32_t)(x >> 32)) : UINT32_C(32) + certmath_internal_clz((uint32_t)x);
 }"""),
     ),
-    guard="#ifndef CERTMATH_INTERNAL_HAVE_{n}\n#define CERTMATH_INTERNAL_HAVE_{n}\n{body}\n#endif",
+    # Only include guards persist when different subsets share a translation unit.
+    guard="#ifndef CERTMATH_INCLUDED_{n}\n#define CERTMATH_INCLUDED_{n}\n{body}\n#endif",
     footer="\n#undef CERTMATH_INTERNAL_FN\n#undef CERTMATH_INTERNAL_TABLE\n#undef CERTMATH_INTERNAL_CLZ\n"
            "#endif  // " + C_GUARD + "\n",
 )

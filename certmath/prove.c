@@ -1,13 +1,14 @@
 // Compare one function with libm on every float, and fingerprint its output.
 //   prove FUNCTION FIRST_CHUNK CHUNKS STEP
-// Prints "digest CHUNK HEX", "bad X GOT WANT" and "near X GOT". A near case is one where
-// the double-precision screening interval straddles a binary32 rounding boundary; prove.py
-// settles every near case in exact rationals or multi-precision arithmetic.
+// Each chunk prints up to 8 "bad X GOT WANT" examples and every "near X GOT", then
+// "digest CHUNK HEX CHECKED BAD_COUNT NEAR_COUNT". prove.py settles every near case
+// (the screen straddled a rounding boundary) in rationals or multi-precision arithmetic.
 #define _GNU_SOURCE
 #define _DARWIN_C_SOURCE
 #define _REENTRANT
 #include <fenv.h>
 #include <float.h>
+#include <inttypes.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdbool.h>
@@ -15,7 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "certmath.h"
+#include <certmath.h>
 
 _Static_assert(sizeof(float) == 4 && sizeof(double) == 8 && FLT_RADIX == 2, "IEEE binary32/binary64 required");
 _Static_assert(FLT_MANT_DIG == 24 && FLT_MIN_EXP == -125 && FLT_MAX_EXP == 128, "float must be IEEE binary32");
@@ -70,8 +71,13 @@ static double cospi_(double x) {
     return r > 0.5 ? -c : c;
 }
 
-// Exact binary64 boundaries [m_lo, m_hi] of the binary32 rounding cell containing finite float yf.
+// Exact binary64 boundaries of the rounding cell for finite yf. The zero cells meet at signed zero.
 static void cell_bounds(float yf, double *m_lo, double *m_hi) {
+    if (yf == 0.0f) {
+        *m_lo = signbit(yf) ? -0x1p-150 : 0.0;
+        *m_hi = signbit(yf) ? -0.0 : 0x1p-150;
+        return;
+    }
     const float prev = nextafterf(yf, -INFINITY);
     const float next = nextafterf(yf, INFINITY);
     const double half_max_ulp = 0.5 * (double)ldexpf(1.0f, 104);
@@ -229,53 +235,47 @@ static int screen_value(double r, double slack, bool exact, uint32_t y, uint32_t
     return RES_NEAR;
 }
 
-typedef struct { uint32_t chunk, d0, d1; } Job;
+typedef struct { uint32_t chunk, d0, d1, checked, bad_count, near_count; } Job;
 static uint32_t step;
-static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+enum { BAD_EXAMPLES = 8 };
+
+static void report(Job *job, int verdict, uint32_t x, uint32_t y, uint32_t want) {
+    if (verdict == RES_BAD) {
+        if (++job->bad_count <= BAD_EXAMPLES)
+            printf("bad %08" PRIx32 " %08" PRIx32 " %08" PRIx32 "\n", x, y, want);
+    } else {
+        job->near_count++;
+        printf("near %08" PRIx32 " %08" PRIx32 "\n", x, y);
+    }
+}
+
+// One thread per chunk. Each record is a single printf, serialized by the stream lock.
+#define SWEEP(NAME, SCREEN)                                                               \
+    static void *run_##NAME(void *p) {                                                    \
+        Job *out = p, job = *out;                                                         \
+        const uint64_t start = (uint64_t)job.chunk << 28;                                 \
+        for (uint64_t i = start; i < start + (UINT64_C(1) << 28); i += step) {           \
+            const uint32_t x = (uint32_t)i, y = certmath_##NAME##_bits(x);                \
+            uint32_t h = (y ^ x * 0x9E3779B1u) * 0x85EBCA6Bu;                             \
+            h ^= h >> 15; job.d0 += h; job.d1 += h * 0xC2B2AE35u ^ h >> 13;               \
+            uint32_t want = 0;                                                            \
+            const int verdict = SCREEN(x, y, &want);                                      \
+            job.checked++;                                                                \
+            if (verdict != RES_PASS) report(&job, verdict, x, y, want);                   \
+        }                                                                                 \
+        *out = job;                                                                       \
+        return NULL;                                                                      \
+    }
 
 #define DIRECT(NAME, REFERENCE)                                                           \
-    static void *run_##NAME(void *p) {                                                    \
-        Job *job = p;                                                                     \
-        uint32_t d0 = 0, d1 = 0;                                                          \
-        for (uint64_t i = (uint64_t)job->chunk << 28; i < (uint64_t)(job->chunk + 1) << 28; i += step) { \
-            const uint32_t x = (uint32_t)i, y = certmath_##NAME##_bits(x);                     \
-            uint32_t h = (y ^ x * 0x9E3779B1u) * 0x85EBCA6Bu;                             \
-            h ^= h >> 15; d0 += h; d1 += h * 0xC2B2AE35u ^ h >> 13;                       \
-            const double v = value(x);                                                    \
-            bool exact = false;                                                           \
-            double slack = 0.0;                                                           \
-            const double r = (REFERENCE);                                                 \
-            uint32_t want = 0u;                                                           \
-            const int verdict = screen_value(r, slack, exact, y, &want);                  \
-            if (verdict == RES_PASS) continue;                                            \
-            pthread_mutex_lock(&lock);                                                    \
-            if (verdict == RES_BAD) printf("bad %08x %08x %08x\n", x, y, want);           \
-            else printf("near %08x %08x\n", x, y);                                        \
-            pthread_mutex_unlock(&lock);                                                  \
-        }                                                                                 \
-        job->d0 = d0; job->d1 = d1;                                                       \
-        return NULL;                                                                      \
-    }
-
-#define INVERSE(NAME, FN)                                                                 \
-    static void *run_##NAME(void *p) {                                                    \
-        Job *job = p;                                                                     \
-        uint32_t d0 = 0, d1 = 0;                                                          \
-        for (uint64_t i = (uint64_t)job->chunk << 28; i < (uint64_t)(job->chunk + 1) << 28; i += step) { \
-            const uint32_t x = (uint32_t)i, y = certmath_##NAME##_bits(x);                     \
-            uint32_t h = (y ^ x * 0x9E3779B1u) * 0x85EBCA6Bu;                             \
-            h ^= h >> 15; d0 += h; d1 += h * 0xC2B2AE35u ^ h >> 13;                       \
-            uint32_t want = 0u;                                                           \
-            const int verdict = FN(x, y, &want);                                          \
-            if (verdict == RES_PASS) continue;                                            \
-            pthread_mutex_lock(&lock);                                                    \
-            if (verdict == RES_BAD) printf("bad %08x %08x %08x\n", x, y, want);           \
-            else printf("near %08x %08x\n", x, y);                                        \
-            pthread_mutex_unlock(&lock);                                                  \
-        }                                                                                 \
-        job->d0 = d0; job->d1 = d1;                                                       \
-        return NULL;                                                                      \
-    }
+    static inline int screen_##NAME(uint32_t x, uint32_t y, uint32_t *want) {             \
+        const double v = value(x);                                                        \
+        bool exact = false;                                                               \
+        double slack = 0.0;                                                               \
+        const double r = (REFERENCE);                                                     \
+        return screen_value(r, slack, exact, y, want);                                    \
+    }                                                                                     \
+    SWEEP(NAME, screen_##NAME)
 
 #define FUNCTIONS_DIRECT(F)                                                               \
     F(exp, exp(v)) F(exp2, exp2(v)) F(exp10, pow(10.0, v)) F(expm1, expm1(v))             \
@@ -296,7 +296,7 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
     F(erfinv, screen_erfinv) F(ndtri, screen_ndtri) F(lambert_w0, screen_lambert_w0)
 
 FUNCTIONS_DIRECT(DIRECT)
-FUNCTIONS_INVERSE(INVERSE)
+FUNCTIONS_INVERSE(SWEEP)
 
 // Decimal digits only: no sign, no space, nothing after the number.
 static bool parse_u32(const char *s, uint32_t *out) {
@@ -335,16 +335,18 @@ int main(int argc, char **argv) {
 #define PICK(NAME, _) if (!strcmp(argv[1], #NAME)) run = run_##NAME;
     FUNCTIONS_DIRECT(PICK)
     FUNCTIONS_INVERSE(PICK)
-    if (!run || step == 0 || step > (1u << 28) || (chunks == 0) || first > 16 || chunks > 16 - first) return 2;
+    if (!run || step == 0 || step > (UINT32_C(1) << 28) || (chunks == 0) || first > 16 || chunks > 16 - first) return 2;
     pthread_t threads[16];
     Job jobs[16];
     for (uint32_t i = 0; i < chunks; i++) {
-        jobs[i] = (Job){first + i, 0, 0};
+        jobs[i] = (Job){.chunk = first + i};
         if (pthread_create(&threads[i], NULL, run, &jobs[i])) return 3;
     }
     for (uint32_t i = 0; i < chunks; i++) {
         if (pthread_join(threads[i], NULL)) return 3;
-        printf("digest %u %08x%08x\n", jobs[i].chunk, jobs[i].d1, jobs[i].d0);
+        const Job job = jobs[i];
+        printf("digest %" PRIu32 " %08" PRIx32 "%08" PRIx32 " %" PRIu32 " %" PRIu32 " %" PRIu32 "\n",
+               job.chunk, job.d1, job.d0, job.checked, job.bad_count, job.near_count);
     }
-    return 0;
+    return fflush(stdout) == 0 && !ferror(stdout) ? 0 : 5;
 }

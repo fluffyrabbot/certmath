@@ -14,7 +14,7 @@ import tempfile
 from pathlib import Path
 
 from .emit import SWIFT as SWIFT_TARGET
-from .prove import GENERATED, HERE, add, build
+from .prove import GENERATED, HERE, add, build, run_chunks
 
 WEB = GENERATED.parent / "web"
 
@@ -123,17 +123,11 @@ def _c_chunks(names, step, tmp) -> dict[str, list[str]]:
     binary = build(str(tmp))
     out = {}
     for name in names:
-        run = _run(binary, name, 0, 16, step)
-        if run.returncode != 0:
-            raise RuntimeError(run.stderr or run.stdout or f"prove failed for {name}")
-        lines = run.stdout.splitlines()
-        bad = [line for line in lines if line.startswith("bad ")]
-        if bad:
-            raise RuntimeError(f"C reference reported bad output for {name}: {bad[0]}")
-        chunks = [line.split()[2] for line in lines if line.startswith("digest ")]
-        if len(chunks) != 16:
-            raise RuntimeError(f"C reference returned {len(chunks)} chunks for {name}")
-        out[name] = chunks
+        examples = []
+        chunks = run_chunks(binary, name, 0, 16, step, examples=examples)
+        if bad := sum(c.bad_count for c in chunks):
+            raise RuntimeError(f"C reference reported {bad} bad outputs for {name}, including {examples[0]}")
+        out[name] = [c.digest for c in chunks]
     return out
 
 
